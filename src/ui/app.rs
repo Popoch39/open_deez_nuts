@@ -370,8 +370,10 @@ impl App {
     }
 
     /// Restarts the current Track once it has played for a while, or when
-    /// nothing was played before it; otherwise steps back to the Track
-    /// played before it, keeping the current one up next.
+    /// nothing comes before it; otherwise steps back to the Track before it,
+    /// keeping the current one up next. The Track before is the preceding
+    /// one of the Queue's source when it has an order of its own, played or
+    /// not, else the one played before.
     fn previous(&mut self, now: Instant) {
         let elapsed = self
             .current
@@ -379,6 +381,24 @@ impl App {
             .filter(|current| matches!(current.status, Status::Playing))
             .and_then(|_| self.services.player.progress(now))
             .map(|progress| progress.elapsed);
+        if !elapsed.is_some_and(|elapsed| elapsed > RESTART_AFTER)
+            && let Some(current) = &self.current
+            && let Some(preceding) = self
+                .queue
+                .as_ref()
+                .and_then(|queue| queue.preceding(current.track.id))
+        {
+            let (track, context) = (preceding.clone(), current.context.clone());
+            if self
+                .played
+                .last()
+                .is_some_and(|played| played.track.id == track.id)
+            {
+                self.played.pop();
+            }
+            self.step_back(track, context, now);
+            return;
+        }
         if elapsed.is_some_and(|elapsed| elapsed > RESTART_AFTER) || self.played.is_empty() {
             if elapsed.is_some() {
                 let result = self.services.player.seek(Duration::ZERO, now);
@@ -389,6 +409,11 @@ impl App {
         let Some(Played { track, context }) = self.played.pop() else {
             return;
         };
+        self.step_back(track, context, now);
+    }
+
+    /// Plays `track` in place of the current Track, which comes next.
+    fn step_back(&mut self, track: Track, context: ListenContext, now: Instant) {
         self.services.player.stop(now);
         self.listen_ended(Some(track.id));
         if let (Some(current), Some(queue)) = (self.current.take(), &mut self.queue) {

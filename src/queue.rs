@@ -74,6 +74,16 @@ impl Queue {
         self.upcoming.push_front(track);
     }
 
+    /// The Track that comes before Track `track_id` in the source's own
+    /// order, when the source has one.
+    pub fn preceding(&self, track_id: u64) -> Option<&Track> {
+        let Source::Album { tracks } = &self.source else {
+            return None;
+        };
+        let position = tracks.iter().position(|track| track.id == track_id)?;
+        tracks.get(position.checked_sub(1)?)
+    }
+
     /// Whether a Mix should be fetched now: a Mix running low is extended,
     /// and any other Queue that has run out is replaced by one.
     pub fn wants_mix(&self) -> bool {
