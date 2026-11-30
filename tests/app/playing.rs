@@ -13,7 +13,7 @@ const TRACK_SECONDS: usize = 5;
 
 const LIST_DATA_CALL: &str =
     "/ajax/gw-light.php?method=song.getListData&input=3&api_version=1.0&api_token=FAKE_API_TOKEN";
-const MEDIA_URL_CALL: &str = "/v1/get_url";
+pub(crate) const MEDIA_URL_CALL: &str = "/v1/get_url";
 /// Where the recorded media URL points, on the CDN.
 const MEDIA_FILE: &str = "/media/1/FAKE_PATH?FAKE_QUERY";
 /// The host of the recorded media URL.
@@ -28,18 +28,19 @@ const PAUSE: Duration = Duration::from_secs(1);
 /// Serves everything a search for "daft punk" and playing its first Track
 /// need, with `get_url` answered by `media_urls`.
 fn serve_track_with(harness: &Harness, media_urls: &str) -> SyntheticMedia {
-    let media = synthetic_media(TRACK_ID, TRACK_SECONDS);
-    serve_media(harness, media_urls, &media);
-    media
+    serve_media(
+        harness,
+        media_urls,
+        synthetic_media(TRACK_ID, TRACK_SECONDS),
+    )
 }
 
-/// Serves everything a search for "daft punk" and playing its first Track
-/// need, the Track sounding as `media`.
-pub(crate) fn serve_track_sounding(harness: &Harness, media: &SyntheticMedia) {
-    serve_media(harness, &recorded_media_urls(), media);
-}
-
-fn serve_media(harness: &Harness, media_urls: &str, media: &SyntheticMedia) {
+/// Same as [`serve_track_with`], with `media` on the CDN.
+pub(crate) fn serve_media(
+    harness: &Harness,
+    media_urls: &str,
+    media: SyntheticMedia,
+) -> SyntheticMedia {
     let deezer = harness.deezer();
     deezer.serve(
         Upstream::PublicApi,
@@ -62,13 +63,14 @@ fn serve_media(harness: &Harness, media_urls: &str, media: &SyntheticMedia) {
             .into_bytes(),
     );
     deezer.serve_body(Upstream::Cdn, "GET", MEDIA_FILE, media.encrypted.clone());
+    media
 }
 
 fn recorded_media_urls() -> String {
     String::from_utf8(read_fixture("media/get_url.json")).expect("UTF-8 fixture")
 }
 
-pub(crate) fn serve_track(harness: &Harness) -> SyntheticMedia {
+fn serve_track(harness: &Harness) -> SyntheticMedia {
     serve_track_with(harness, &recorded_media_urls())
 }
 

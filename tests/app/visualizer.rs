@@ -1,10 +1,10 @@
 use std::f32::consts::TAU;
 use std::time::Duration;
 
-use crate::playing::{TRACK_ID, play_first_result, serve_track_sounding};
+use crate::playing::{TRACK_ID, play_first_result, serve_media};
 use ratatui::crossterm::event::KeyCode;
 
-use crate::support::{Harness, SAMPLE_RATE, SyntheticMedia, synthetic_media_of};
+use crate::support::{Harness, SAMPLE_RATE, SyntheticMedia, read_fixture, synthetic_media_of};
 
 /// What the Visualizer's bars are drawn with, from an eighth of a row to a
 /// full one.
@@ -34,8 +34,9 @@ fn noise(seconds: usize) -> SyntheticMedia {
     })
 }
 
-fn play(harness: &mut Harness, media: &SyntheticMedia) {
-    serve_track_sounding(harness, media);
+fn play(harness: &mut Harness, media: SyntheticMedia) {
+    let media_urls = String::from_utf8(read_fixture("media/get_url.json")).expect("UTF-8 fixture");
+    serve_media(harness, &media_urls, media);
     play_first_result(harness);
 }
 
@@ -50,7 +51,7 @@ fn bar_cells(harness: &Harness) -> usize {
 #[test]
 fn the_bars_are_up_while_a_track_plays() {
     let mut harness = Harness::launch();
-    play(&mut harness, &tone_after(0, 5));
+    play(&mut harness, tone_after(0, 5));
 
     harness.advance(Duration::from_secs(1));
 
@@ -60,7 +61,7 @@ fn the_bars_are_up_while_a_track_plays() {
 #[test]
 fn the_bars_settle_to_rest_when_playback_is_paused() {
     let mut harness = Harness::launch();
-    play(&mut harness, &tone_after(0, 5));
+    play(&mut harness, tone_after(0, 5));
     harness.advance(Duration::from_secs(1));
 
     harness.press(KeyCode::Char(' '));
@@ -77,7 +78,7 @@ fn the_bars_settle_to_rest_when_playback_is_paused() {
 #[test]
 fn the_bars_are_at_rest_when_nothing_is_playing() {
     let mut harness = Harness::launch();
-    play(&mut harness, &tone_after(0, 2));
+    play(&mut harness, tone_after(0, 2));
 
     harness.advance(Duration::from_secs(3));
 
@@ -89,7 +90,7 @@ fn the_bars_are_at_rest_when_nothing_is_playing() {
 #[test]
 fn the_bars_follow_what_is_heard_not_what_is_handed_ahead_to_the_output() {
     let mut harness = Harness::launch();
-    play(&mut harness, &tone_after(2, 3));
+    play(&mut harness, tone_after(2, 3));
 
     // The output is fed ahead of what is heard, so the tone has already
     // been handed to it.
@@ -118,10 +119,10 @@ fn bars(harness: &Harness) -> usize {
 #[test]
 fn a_wider_terminal_gets_more_bars() {
     let mut narrow = Harness::launch_with_size(80, 30);
-    play(&mut narrow, &noise(5));
+    play(&mut narrow, noise(5));
     narrow.advance(Duration::from_secs(1));
     let mut wide = Harness::launch_with_size(160, 30);
-    play(&mut wide, &noise(5));
+    play(&mut wide, noise(5));
     wide.advance(Duration::from_secs(1));
 
     let (narrow_bars, wide_bars) = (bars(&narrow), bars(&wide));
@@ -133,7 +134,7 @@ fn a_wider_terminal_gets_more_bars() {
 #[test]
 fn the_bars_follow_the_terminal_when_it_is_resized() {
     let mut harness = Harness::launch_with_size(80, 30);
-    play(&mut harness, &noise(5));
+    play(&mut harness, noise(5));
     harness.advance(Duration::from_secs(1));
     let before = bars(&harness);
 

@@ -27,7 +27,8 @@ pub use audio::MemorySink;
 pub use clock::ManualClock;
 pub use deezer::{FixtureServer, RecordedRequest, Upstream, read_fixture};
 pub use media::{
-    CHANNELS, SAMPLE_RATE, SyntheticMedia, WebPlayerKey, synthetic_media, synthetic_media_of,
+    CHANNELS, MP3_SAMPLE_RATE, SAMPLE_RATE, SyntheticMedia, WebPlayerKey, synthetic_media,
+    synthetic_media_of, synthetic_mp3,
 };
 pub use temp_dir::TempDir;
 
@@ -181,7 +182,8 @@ impl Launch {
                         .expect("a valid fingerprint"),
                     config.decryption_key,
                 ),
-            ),
+            )
+            .with_max_quality(config.max_quality),
             player: Player::new(Box::new(audio.clone())),
             runtime: runtime.handle().clone(),
             arl_store,

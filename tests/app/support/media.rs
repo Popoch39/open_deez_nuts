@@ -54,6 +54,27 @@ pub fn synthetic_media_of(
     }
 }
 
+/// MP3 is decoded at this rate, unlike the FLAC media.
+pub const MP3_SAMPLE_RATE: u32 = 44100;
+/// Samples in one MPEG-1 Layer III frame.
+const MP3_FRAME_SAMPLES: usize = 1152;
+
+/// About `seconds` of silent mono MP3, as Deezer serves a Track without
+/// lossless media, encrypted for Track `track_id` with [`TEST_KEY`].
+pub fn synthetic_mp3(track_id: u64, seconds: usize) -> SyntheticMedia {
+    let frames = seconds * MP3_SAMPLE_RATE as usize / MP3_FRAME_SAMPLES;
+    // MPEG-1 Layer III, no CRC, 128 kbit/s, 44.1 kHz, no padding, mono.
+    let header = [0xff, 0xfb, 0x90, 0xc0];
+    let frame_length = 144 * 128_000 / MP3_SAMPLE_RATE as usize;
+    // Side information and main data all zero: every granule is silence.
+    let mut frame = header.to_vec();
+    frame.resize(frame_length, 0);
+    SyntheticMedia {
+        encrypted: encrypt(track_id, frame.repeat(frames)),
+        samples: vec![0.0; frames * MP3_FRAME_SAMPLES],
+    }
+}
+
 /// A FLAC stream of verbatim subframes: the simplest valid encoding.
 fn flac(values: &[i16], frames: usize) -> Vec<u8> {
     let mut stream = b"fLaC".to_vec();
