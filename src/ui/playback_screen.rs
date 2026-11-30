@@ -9,7 +9,7 @@ use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
 
 use super::{icons, theme, visualizer};
 use crate::deezer::Track;
-use crate::player::{HeardAudio, Progress};
+use crate::player::{HeardAudio, Progress, Volume};
 
 /// What the screen shows about the Track that was last started.
 pub struct NowPlaying<'a> {
@@ -37,6 +37,8 @@ pub fn render(
     area: Rect,
     now_playing: Option<&NowPlaying<'_>>,
     next: Option<&Track>,
+    volume: Volume,
+    volume_problem: Option<&str>,
 ) {
     let accent = theme::DEFAULT_ACCENT;
     let block = Block::bordered()
@@ -45,7 +47,8 @@ pub fn render(
         .title(Span::styled(
             format!(" {} Now Playing ", icons::MUSIC),
             theme::title(accent),
-        ));
+        ))
+        .title_bottom(volume_line(volume, volume_problem));
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -106,6 +109,21 @@ pub fn render(
             next_area,
         );
     }
+}
+
+/// ` 󰕾 80% `, with what went wrong when it could not be remembered.
+fn volume_line(volume: Volume, problem: Option<&str>) -> Line<'static> {
+    let mut spans = vec![Span::styled(
+        format!(" {} {}% ", icons::VOLUME, volume.percent()),
+        theme::dimmed(),
+    )];
+    if let Some(problem) = problem {
+        spans.push(Span::styled(
+            format!("{} {problem} ", icons::WARNING),
+            theme::title(theme::RED),
+        ));
+    }
+    Line::from(spans).right_aligned()
 }
 
 fn render_empty_state(frame: &mut Frame, area: Rect) {

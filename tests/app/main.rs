@@ -11,6 +11,7 @@ mod playing;
 mod quality;
 mod quitting;
 mod search;
+mod seek_and_volume;
 mod sign_in;
 mod sign_out;
 mod visualizer;
