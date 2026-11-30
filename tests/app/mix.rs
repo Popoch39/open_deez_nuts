@@ -11,7 +11,7 @@ use crate::playing::{
 use crate::support::{Harness, SyntheticMedia, TEST_ARL, Upstream, read_fixture, synthetic_media};
 
 pub(crate) const MIX_CALL: &str = "/ajax/gw-light.php?method=song.getSearchTrackMix&input=3&api_version=1.0&api_token=FAKE_API_TOKEN";
-const RECORDED_MIX: &str = "private_api/song_get_search_track_mix.json";
+pub(crate) const RECORDED_MIX: &str = "private_api/song_get_search_track_mix.json";
 
 /// The recorded Mix seeded by [`TRACK_ID`]: the seed itself, then these two.
 pub(crate) const AERODYNAMIC: u64 = 3135554;

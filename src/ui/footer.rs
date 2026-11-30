@@ -14,6 +14,34 @@ pub struct KeyHint {
 /// `playing`: whether there is a Track to pause and seek in; `next`:
 /// whether there is one to skip to.
 pub fn playback_keys(playing: bool, next: bool) -> Vec<KeyHint> {
+    let queue = KeyHint {
+        key: "u",
+        action: "Queue",
+    };
+    control_keys(playing, next)
+        .chain([queue, search_key(), quit_key()])
+        .collect()
+}
+
+/// Playback keys still work under the popup, so that the Listener can watch
+/// the Queue move as they skip.
+pub fn queue_keys(playing: bool, next: bool) -> Vec<KeyHint> {
+    let scroll = KeyHint {
+        key: "↑↓/jk",
+        action: "Scroll",
+    };
+    let close = KeyHint {
+        key: "Esc",
+        action: "Close",
+    };
+    [scroll, close]
+        .into_iter()
+        .chain(control_keys(playing, next))
+        .chain([search_key(), quit_key()])
+        .collect()
+}
+
+fn control_keys(playing: bool, next: bool) -> impl Iterator<Item = KeyHint> {
     let skip = KeyHint {
         key: "n",
         action: "Next",
@@ -32,26 +60,30 @@ pub fn playback_keys(playing: bool, next: bool) -> Vec<KeyHint> {
             action: "Previous",
         },
     ];
+    let volume = KeyHint {
+        key: "+/-",
+        action: "Volume",
+    };
     playing
         .then_some(playing_keys)
         .into_iter()
         .flatten()
         .chain(next.then_some(skip))
-        .chain([
-            KeyHint {
-                key: "+/-",
-                action: "Volume",
-            },
-            KeyHint {
-                key: "/",
-                action: "Search",
-            },
-            KeyHint {
-                key: "q",
-                action: "Quit",
-            },
-        ])
-        .collect()
+        .chain([volume])
+}
+
+fn search_key() -> KeyHint {
+    KeyHint {
+        key: "/",
+        action: "Search",
+    }
+}
+
+fn quit_key() -> KeyHint {
+    KeyHint {
+        key: "q",
+        action: "Quit",
+    }
 }
 
 /// No single letters: the field takes them all.
