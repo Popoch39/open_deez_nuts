@@ -3,6 +3,7 @@ use std::time::Duration;
 use ratatui::crossterm::event::KeyCode;
 use serde_json::Value;
 
+use crate::mix::{AERODYNAMIC, serve_track_and_mix};
 use crate::playing::{PAUSE, TRACK_ID, TRACK_SECONDS, play_first_result, serve_media, serve_track};
 use crate::support::{
     CLOCK_START_UNIX_SECONDS, Harness, SESSION_COOKIE, TEST_ARL, Upstream, read_fixture,
@@ -170,6 +171,9 @@ fn starting_another_track_reports_the_one_it_replaces_and_names_the_next() {
     assert_eq!(listen["next_media"]["media"]["type"], "song");
 
     harness.advance(Duration::from_secs(TRACK_SECONDS as u64 + 1));
+    // The Mix asked for by each Track used up the rate limit: the second
+    // Listen waits for its turn.
+    harness.advance(Duration::from_secs(10));
     let listens = listens(&harness);
     assert_eq!(listens.len(), 2, "{listens:?}");
     assert_eq!(listens[1]["lt"], TRACK_SECONDS);
@@ -179,6 +183,37 @@ fn starting_another_track_reports_the_one_it_replaces_and_names_the_next() {
     );
     assert_ne!(listens[0]["stream_id"], listens[1]["stream_id"]);
     assert_eq!(harness.audio().samples(), media.samples);
+}
+
+#[test]
+fn a_track_the_mix_takes_over_from_names_the_mix_track_as_the_next() {
+    let mut harness = Harness::launch();
+    serve_track_and_mix(&harness);
+    accept_listens(&harness);
+    play_first_result(&mut harness);
+
+    harness.advance(Duration::from_secs(TRACK_SECONDS as u64 + 1));
+
+    let listen = only_listen(&harness);
+    assert_eq!(listen["media"]["id"], TRACK_ID.to_string());
+    assert_eq!(listen["lt"], TRACK_SECONDS);
+    assert_eq!(listen["next_media"]["media"]["id"], AERODYNAMIC.to_string());
+}
+
+#[test]
+fn skipping_to_the_next_track_reports_the_one_skipped() {
+    let mut harness = Harness::launch();
+    serve_track_and_mix(&harness);
+    accept_listens(&harness);
+    play_first_result(&mut harness);
+    harness.advance(Duration::from_secs(2));
+
+    harness.press(KeyCode::Char('n'));
+
+    let listen = only_listen(&harness);
+    assert_eq!(listen["media"]["id"], TRACK_ID.to_string());
+    assert_eq!(listen["lt"], 2);
+    assert_eq!(listen["next_media"]["media"]["id"], AERODYNAMIC.to_string());
 }
 
 #[test]

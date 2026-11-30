@@ -28,10 +28,16 @@ pub enum State<'a> {
 
 /// Columns kept clear on each side of the details and the progress bar.
 const MARGIN: u16 = 4;
-/// Rows the details, the state and the progress bar need.
-const DETAILS_HEIGHT: u16 = 9;
+/// Rows the details, the state, the progress bar and the next Track need.
+const DETAILS_HEIGHT: u16 = 11;
 
-pub fn render(frame: &mut Frame, area: Rect, now_playing: Option<&NowPlaying<'_>>) {
+/// `next`: the Track that plays after the current one, if one is known.
+pub fn render(
+    frame: &mut Frame,
+    area: Rect,
+    now_playing: Option<&NowPlaying<'_>>,
+    next: Option<&Track>,
+) {
     let accent = theme::DEFAULT_ACCENT;
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
@@ -50,10 +56,12 @@ pub fn render(frame: &mut Frame, area: Rect, now_playing: Option<&NowPlaying<'_>
     let [upper_half, lower_half] =
         Layout::vertical([Constraint::Min(DETAILS_HEIGHT), Constraint::Percentage(50)])
             .areas(inner);
-    let [details, _, state, _, progress] = Layout::vertical([
+    let [details, _, state, _, progress, _, next_area] = Layout::vertical([
         Constraint::Length(3),
         Constraint::Length(1),
         Constraint::Length(3),
+        Constraint::Length(1),
+        Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
     ])
@@ -87,6 +95,17 @@ pub fn render(frame: &mut Frame, area: Rect, now_playing: Option<&NowPlaying<'_>
         lower_half.inner(Margin::new(MARGIN, 0)),
         now_playing.heard_audio.as_ref(),
     );
+    if let Some(next) = next {
+        frame.render_widget(
+            Line::from(vec![
+                Span::styled(format!("{} Next  ", icons::NEXT), theme::dimmed()),
+                Span::raw(next.title.as_str()),
+                Span::styled(format!(" · {}", next.artist), theme::dimmed()),
+            ])
+            .centered(),
+            next_area,
+        );
+    }
 }
 
 fn render_empty_state(frame: &mut Frame, area: Rect) {

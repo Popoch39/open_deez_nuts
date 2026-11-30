@@ -21,6 +21,7 @@ use crate::deezer::{
     Quality, Session, SignInError, Track,
 };
 use crate::player::{PlayError, Player};
+use crate::queue::Queue;
 
 /// Everything the application talks to outside itself. The binary wires the
 /// real ones; the test harness swaps in fixtures.
@@ -45,6 +46,11 @@ enum Completion {
     SignIn(Result<Session, SignInError>),
     TrackLoaded(LoadId, Result<LoadedTrack, LoadError>),
     ListenReported,
+    Mix {
+        queue: QueueId,
+        seed: Track,
+        tracks: Result<Vec<Track>, LoadError>,
+    },
 }
 
 enum Account {
@@ -57,19 +63,43 @@ enum Account {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct LoadId(u64);
 
-/// The Track last started, from Enter until it ends.
+/// Identifies one Queue, so that a Mix asked for by a Queue that has since
+/// been replaced is dropped when it arrives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct QueueId(u64);
+
+/// The Track last started, from its start until it ends.
 struct Current {
     track: Track,
     context: ListenContext,
     /// Once the Track has started playing.
     listening: Option<Listening>,
     status: Status,
+    /// When a Mix seeded by this Track may be asked for, if the Queue wants
+    /// one; `None` once it has been. Asked once per Track, so that a Mix
+    /// that brings nothing new is not asked for again and again.
+    mix_due: Option<Instant>,
 }
 
 /// What the Listen of a Track that started playing needs from its start.
 struct Listening {
     since: SystemTime,
     quality: Quality,
+}
+
+/// The next Track, loaded while the current one plays so that it starts
+/// without a wait. Held in memory only (ADR 0001).
+struct Prefetch {
+    track: Track,
+    media: Prefetched,
+}
+
+enum Prefetched {
+    Loading {
+        load: LoadId,
+        send_at: Option<Instant>,
+    },
+    Loaded(Result<LoadedTrack, LoadError>),
 }
 
 enum Status {
@@ -91,6 +121,11 @@ pub struct App {
     account: Account,
     search: SearchPopup,
     current: Option<Current>,
+    queue: Option<Queue>,
+    queue_id: QueueId,
+    /// Where the Listener started the Queue from, for its Listens.
+    queue_context: Option<ListenContext>,
+    prefetch: Option<Prefetch>,
     last_load: LoadId,
     /// Listens waiting to be sent, oldest first.
     pending_listens: VecDeque<Listen>,
@@ -121,6 +156,10 @@ impl App {
             account: Account::SignedOut(sign_in),
             search: SearchPopup::new(),
             current: None,
+            queue: None,
+            queue_id: QueueId(0),
+            queue_context: None,
+            prefetch: None,
             last_load: LoadId(0),
             pending_listens: VecDeque::new(),
             listens_postponed_until: None,
@@ -165,7 +204,7 @@ impl App {
                     let context = ListenContext::Search {
                         query: self.search.searched().to_owned(),
                     };
-                    self.start(track, context, now);
+                    self.start_alone(track, context, now);
                     return;
                 }
                 KeyOutcome::Ignored => {}
@@ -176,8 +215,50 @@ impl App {
                 KeyCode::Char('q') => self.quit(),
                 KeyCode::Char('/') => self.search.open(),
                 KeyCode::Char(' ') => self.services.player.toggle_pause(now),
+                KeyCode::Char('n') => self.play_next(now),
                 _ => {}
             }
+        }
+    }
+
+    /// Plays `track` on its own, in place of whatever was playing and
+    /// queued.
+    fn start_alone(&mut self, track: Track, context: ListenContext, now: Instant) {
+        self.queue = Some(Queue::single(track.clone()));
+        self.queue_id = QueueId(self.queue_id.0 + 1);
+        self.queue_context = Some(context.clone());
+        self.prefetch = None;
+        self.start(track, context, now);
+    }
+
+    /// Moves on to the next Track of the Queue, if it has one, using its
+    /// media when it has already been loaded.
+    fn play_next(&mut self, now: Instant) {
+        let Some(track) = self.queue.as_mut().and_then(Queue::advance) else {
+            return;
+        };
+        let Some(context) = self.queue_context.clone() else {
+            return;
+        };
+        match self.prefetch.take() {
+            Some(prefetch) if prefetch.track.id == track.id => {
+                self.services.player.stop(now);
+                self.listen_ended(Some(track.id));
+                let (status, listening) = match prefetch.media {
+                    Prefetched::Loading { load, send_at } => {
+                        (Status::Loading { load, send_at }, None)
+                    }
+                    Prefetched::Loaded(loaded) => self.play(loaded, now),
+                };
+                self.current = Some(Current {
+                    track,
+                    context,
+                    listening,
+                    status,
+                    mix_due: Some(now),
+                });
+            }
+            _ => self.start(track, context, now),
         }
     }
 
@@ -185,16 +266,21 @@ impl App {
     fn start(&mut self, track: Track, context: ListenContext, now: Instant) {
         self.services.player.stop(now);
         self.listen_ended(Some(track.id));
-        self.last_load = LoadId(self.last_load.0 + 1);
         self.current = Some(Current {
             track,
             context,
             listening: None,
             status: Status::Loading {
-                load: self.last_load,
+                load: self.new_load(),
                 send_at: Some(now),
             },
+            mix_due: Some(now),
         });
+    }
+
+    fn new_load(&mut self) -> LoadId {
+        self.last_load = LoadId(self.last_load.0 + 1);
+        self.last_load
     }
 
     /// Applies the background work that has finished and starts the work
@@ -205,14 +291,21 @@ impl App {
             match completion {
                 Completion::Search(search, result) => self.search.receive(search, result),
                 Completion::SignIn(verdict) => self.sign_in_finished(verdict),
-                Completion::TrackLoaded(load, media) => self.track_loaded(load, media),
+                Completion::TrackLoaded(load, loaded) => self.track_loaded(load, loaded),
                 Completion::ListenReported => self.listens_in_flight -= 1,
+                Completion::Mix {
+                    queue,
+                    seed,
+                    tracks,
+                } => self.mix_arrived(queue, seed, tracks),
             }
         }
         let now = self.services.clock.now();
         self.start_due_sign_in(now);
         self.start_due_load(now);
         self.follow_playback(now);
+        self.start_due_mix(now);
+        self.start_due_prefetch(now);
         self.start_due_listens(now);
         if let Some(query) = self.search.due_search(now) {
             match self.services.deezer.search_tracks(query) {
@@ -267,42 +360,167 @@ impl App {
     }
 
     fn track_loaded(&mut self, load: LoadId, loaded: Result<LoadedTrack, LoadError>) {
-        let Some(current) = &mut self.current else {
+        if let Some(prefetch) = &mut self.prefetch
+            && matches!(prefetch.media, Prefetched::Loading { load: loading, .. } if loading == load)
+        {
+            prefetch.media = Prefetched::Loaded(loaded);
             return;
-        };
-        if !matches!(current.status, Status::Loading { load: loading, .. } if loading == load) {
+        }
+        let is_current = self.current.as_ref().is_some_and(|current| {
+            matches!(current.status, Status::Loading { load: loading, .. } if loading == load)
+        });
+        if !is_current {
             return;
         }
         let now = self.services.clock.now();
-        current.status = match loaded {
-            Ok(LoadedTrack { media, quality }) => match self.services.player.play(media, now) {
-                Ok(()) => {
-                    current.listening = Some(Listening {
-                        since: self.services.clock.system_time(),
-                        quality,
-                    });
-                    Status::Playing
-                }
-                Err(error) => Status::Failed(play_failure(&error)),
-            },
-            Err(error) => Status::Failed(load_failure(error, &self.services.config_path)),
-        };
+        let (status, listening) = self.play(loaded, now);
+        if let Some(current) = &mut self.current {
+            current.status = status;
+            current.listening = listening;
+        }
     }
 
-    /// Feeds the audio output, and lets go of the Track once it has ended.
-    fn follow_playback(&mut self, now: Instant) {
-        let Some(current) = &mut self.current else {
+    /// Hands the media to the player, and says how the Track's Listen
+    /// starts if it started playing.
+    fn play(
+        &mut self,
+        loaded: Result<LoadedTrack, LoadError>,
+        now: Instant,
+    ) -> (Status, Option<Listening>) {
+        match loaded {
+            Ok(LoadedTrack { media, quality }) => match self.services.player.play(media, now) {
+                Ok(()) => (
+                    Status::Playing,
+                    Some(Listening {
+                        since: self.services.clock.system_time(),
+                        quality,
+                    }),
+                ),
+                Err(error) => (Status::Failed(play_failure(&error)), None),
+            },
+            Err(error) => (
+                Status::Failed(load_failure(error, &self.services.config_path)),
+                None,
+            ),
+        }
+    }
+
+    /// Asks for a Mix seeded by the Track playing, once the Queue wants one.
+    fn start_due_mix(&mut self, now: Instant) {
+        let Account::SignedIn(session) = &self.account else {
             return;
         };
-        if !matches!(current.status, Status::Playing) {
+        let (Some(current), Some(queue)) = (&mut self.current, &self.queue) else {
+            return;
+        };
+        if !matches!(current.status, Status::Playing)
+            || !current.mix_due.is_some_and(|due| due <= now)
+            || !queue.wants_mix()
+        {
             return;
         }
-        if let Err(error) = self.services.player.update(now) {
-            current.status = Status::Failed(play_failure(&error));
-            self.listen_ended(None);
-        } else if self.services.player.progress(now).is_none() {
-            self.listen_ended(None);
-            self.current = None;
+        match self.services.deezer.mix(session, current.track.id) {
+            Ok(request) => {
+                current.mix_due = None;
+                let queue = self.queue_id;
+                let seed = current.track.clone();
+                self.spawn(async move {
+                    Completion::Mix {
+                        queue,
+                        seed,
+                        tracks: request.await,
+                    }
+                });
+            }
+            Err(limited) => current.mix_due = Some(now + limited.retry_after),
+        }
+    }
+
+    fn mix_arrived(&mut self, queue: QueueId, seed: Track, tracks: Result<Vec<Track>, LoadError>) {
+        // A Mix that could not be fetched is asked for again with the next
+        // Track; until then the Queue plays what it has.
+        if let (Some(current_queue), Ok(tracks)) = (&mut self.queue, tracks)
+            && queue == self.queue_id
+        {
+            current_queue.add_mix(seed, tracks);
+        }
+    }
+
+    /// Loads the next Track while the current one plays.
+    fn start_due_prefetch(&mut self, now: Instant) {
+        if !matches!(self.account, Account::SignedIn(_))
+            || !matches!(
+                self.current,
+                Some(Current {
+                    status: Status::Playing,
+                    ..
+                })
+            )
+        {
+            return;
+        }
+        let Some(next) = self.queue.as_ref().and_then(Queue::next) else {
+            return;
+        };
+        if self
+            .prefetch
+            .as_ref()
+            .is_none_or(|prefetch| prefetch.track.id != next.id)
+        {
+            let track = next.clone();
+            let load = self.new_load();
+            self.prefetch = Some(Prefetch {
+                track,
+                media: Prefetched::Loading {
+                    load,
+                    send_at: Some(now),
+                },
+            });
+        }
+        let Some(Prefetch {
+            track,
+            media: Prefetched::Loading { load, send_at },
+        }) = &mut self.prefetch
+        else {
+            return;
+        };
+        if !send_at.is_some_and(|due| due <= now) {
+            return;
+        }
+        let Account::SignedIn(session) = &self.account else {
+            return;
+        };
+        let load = *load;
+        match self.services.deezer.load_track(session, track.id) {
+            Ok(request) => {
+                *send_at = None;
+                self.spawn(async move { Completion::TrackLoaded(load, request.await) });
+            }
+            Err(limited) => *send_at = Some(now + limited.retry_after),
+        }
+    }
+
+    /// Feeds the audio output, and moves on to the next Track once the
+    /// current one has ended, or once the Queue has one after running out.
+    fn follow_playback(&mut self, now: Instant) {
+        if let Some(current) = &mut self.current
+            && matches!(current.status, Status::Playing)
+        {
+            if let Err(error) = self.services.player.update(now) {
+                current.status = Status::Failed(play_failure(&error));
+                self.listen_ended(None);
+            } else if self.services.player.progress(now).is_none() {
+                let next = self
+                    .queue
+                    .as_ref()
+                    .and_then(Queue::next)
+                    .map(|next| next.id);
+                self.listen_ended(next);
+                self.current = None;
+            }
+        }
+        if self.current.is_none() {
+            self.play_next(now);
         }
     }
 
@@ -458,12 +676,13 @@ impl App {
                 heard_audio,
             })
         });
-        playback_screen::render(frame, main, now_playing.as_ref());
+        let next = self.queue.as_ref().and_then(Queue::next);
+        playback_screen::render(frame, main, now_playing.as_ref(), next);
         let key_hints = if self.search.is_open() {
             self.search.render(frame, main);
             self.search.key_hints()
         } else {
-            footer::playback_keys(self.services.player.progress(now).is_some())
+            footer::playback_keys(self.services.player.progress(now).is_some(), next.is_some())
         };
         footer::render(frame, footer_area, &key_hints);
     }

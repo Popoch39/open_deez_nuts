@@ -6,6 +6,7 @@ mod support;
 
 mod harness;
 mod listens;
+mod mix;
 mod playback_screen;
 mod playing;
 mod quality;

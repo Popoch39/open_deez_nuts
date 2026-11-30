@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use reqwest::header::{CONTENT_TYPE, COOKIE, SET_COOKIE};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
-use super::{Arl, Error, Listen, ListenContext, LoadError, Session, SignInError};
+use super::{Arl, Error, Listen, ListenContext, LoadError, Session, SignInError, Track};
 
 pub struct PrivateApi {
     http: reqwest::Client,
@@ -98,6 +98,32 @@ impl PrivateApi {
                 }
                 Some(errors) => Err(Error::Refused(errors.join(", "))),
             }
+        }
+    }
+
+    /// The Tracks of a Mix seeded by Track `seed_id`, in the order Deezer
+    /// suggests them.
+    pub fn mix(
+        &self,
+        session: &Session,
+        seed_id: u64,
+    ) -> impl Future<Output = Result<Vec<Track>, LoadError>> + Send + 'static {
+        let request = self
+            .gateway("song.getSearchTrackMix", &session.api_token)
+            .header(COOKIE, session.cookie())
+            .json(&MixRequest {
+                sng_id: seed_id.to_string(),
+                start_with_input_track: false,
+            });
+        async move {
+            let response: GatewayReply<ListData> =
+                request.send().await?.error_for_status()?.json().await?;
+            response
+                .into_results()?
+                .data
+                .into_iter()
+                .map(TrackData::into_track)
+                .collect()
         }
     }
 
@@ -312,10 +338,49 @@ struct ListData {
     data: Vec<TrackData>,
 }
 
+#[derive(Serialize)]
+struct MixRequest {
+    /// A string, as the web player sends it.
+    sng_id: String,
+    start_with_input_track: bool,
+}
+
+/// A Track as the gateway describes it. Only the token is always read; the
+/// rest is there when the gateway lists Tracks to play.
 #[derive(Deserialize)]
 struct TrackData {
     #[serde(rename = "TRACK_TOKEN")]
     track_token: Option<String>,
+    #[serde(rename = "SNG_ID")]
+    id: Option<String>,
+    #[serde(rename = "SNG_TITLE")]
+    title: Option<String>,
+    #[serde(rename = "ART_NAME")]
+    artist: Option<String>,
+    #[serde(rename = "ALB_TITLE")]
+    album: Option<String>,
+    /// Seconds, as a string.
+    #[serde(rename = "DURATION")]
+    duration: Option<String>,
+}
+
+impl TrackData {
+    fn into_track(self) -> Result<Track, LoadError> {
+        let changed =
+            || LoadError::Changed("a Track of a Mix is not described as expected".to_owned());
+        let (Some(id), Some(title), Some(artist), Some(album), Some(duration)) =
+            (self.id, self.title, self.artist, self.album, self.duration)
+        else {
+            return Err(changed());
+        };
+        Ok(Track {
+            id: id.parse().map_err(|_| changed())?,
+            title,
+            artist,
+            album,
+            duration: Duration::from_secs(duration.parse().map_err(|_| changed())?),
+        })
+    }
 }
 
 #[derive(Deserialize)]
