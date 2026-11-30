@@ -3,13 +3,14 @@
 
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::time::Duration;
+use std::hash::{BuildHasher, Hasher, RandomState};
+use std::time::{Duration, SystemTime};
 
 use reqwest::header::{CONTENT_TYPE, COOKIE, SET_COOKIE};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
-use super::{Arl, Error, LoadError, Session, SignInError, Track};
+use super::{Arl, Error, Listen, ListenContext, LoadError, Session, SignInError, Track};
 
 pub struct PrivateApi {
     http: reqwest::Client,
@@ -72,6 +73,31 @@ impl PrivateApi {
             track
                 .track_token
                 .ok_or_else(|| LoadError::Changed("the Track's data has no track token".to_owned()))
+        }
+    }
+
+    /// Sends `listen` the way the web player's `log.listen` does.
+    pub fn report_listen(
+        &self,
+        session: &Session,
+        listen: &Listen,
+    ) -> impl Future<Output = Result<(), Error>> + Send + 'static {
+        let request = self
+            .gateway("log.listen", &session.api_token)
+            .header(COOKIE, session.cookie())
+            .json(&ListenRequest {
+                params: ListenParams::new(listen),
+            });
+        async move {
+            let response: GatewayReply<IgnoredAny> =
+                request.send().await?.error_for_status()?.json().await?;
+            match response.refusal() {
+                None => Ok(()),
+                Some(errors) if errors.is_empty() => {
+                    Err(Error::Refused("no reason given".to_owned()))
+                }
+                Some(errors) => Err(Error::Refused(errors.join(", "))),
+            }
         }
     }
 
@@ -163,22 +189,39 @@ enum GatewayError {
 }
 
 impl<T> GatewayReply<T> {
+    /// `None` when all went well, else the errors as `code: message`,
+    /// which may be none that can be told.
+    fn refusal(&self) -> Option<Vec<String>> {
+        match &self.error {
+            GatewayError::List(errors) if errors.is_empty() => None,
+            GatewayError::List(_) => Some(Vec::new()),
+            GatewayError::Codes(errors) => Some(
+                errors
+                    .iter()
+                    .map(|(code, message)| format!("{code}: {message}"))
+                    .collect(),
+            ),
+        }
+    }
+
+    /// Whether the gateway refused the call for the session it was made
+    /// with.
+    fn session_refused(&self) -> bool {
+        matches!(&self.error, GatewayError::Codes(errors) if errors.contains_key(SESSION_REFUSED))
+    }
+
     fn into_results(self) -> Result<T, LoadError> {
-        match self.error {
-            GatewayError::List(errors) if errors.is_empty() => {}
-            GatewayError::List(_) => {
+        if self.session_refused() {
+            return Err(LoadError::SessionExpired);
+        }
+        match self.refusal() {
+            None => {}
+            Some(errors) if errors.is_empty() => {
                 return Err(LoadError::Unavailable(
                     "Deezer refused the request.".to_owned(),
                 ));
             }
-            GatewayError::Codes(errors) if errors.contains_key(SESSION_REFUSED) => {
-                return Err(LoadError::SessionExpired);
-            }
-            GatewayError::Codes(errors) => {
-                let errors: Vec<String> = errors
-                    .into_iter()
-                    .map(|(code, message)| format!("{code}: {message}"))
-                    .collect();
+            Some(errors) => {
                 return Err(LoadError::Unavailable(format!(
                     "Deezer refused: {}.",
                     errors.join(", ")
@@ -192,6 +235,123 @@ impl<T> GatewayReply<T> {
             )),
         }
     }
+}
+
+#[derive(Serialize)]
+struct ListenRequest {
+    params: ListenParams,
+}
+
+/// The fields the web player sends, in its own vocabulary.
+#[derive(Serialize)]
+struct ListenParams {
+    media: ListenMedia,
+    /// Always 0 in the web player.
+    #[serde(rename = "type")]
+    kind: u8,
+    stat: ListenStat,
+    /// Whole seconds heard.
+    lt: u64,
+    ctxt: ListenContextRecord,
+    /// Recommendation data that comes with Mix Tracks; empty otherwise.
+    payload: BTreeMap<String, String>,
+    ls: [u8; 0],
+    /// When the Track started playing, as Unix seconds.
+    ts_listen: u64,
+    is_shuffle: bool,
+    stream_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_media: Option<NextMedia>,
+}
+
+#[derive(Serialize)]
+struct ListenMedia {
+    id: String,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<&'static str>,
+}
+
+impl ListenMedia {
+    fn track(id: u64, format: Option<&'static str>) -> Self {
+        Self {
+            id: id.to_string(),
+            kind: "song",
+            format,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct ListenStat {
+    seek: u32,
+    pause: u32,
+    /// 1 when the audio came from the web player's cache, which this player
+    /// does not have (ADR 0001).
+    sync: u8,
+}
+
+#[derive(Serialize)]
+struct ListenContextRecord {
+    t: &'static str,
+    id: String,
+}
+
+#[derive(Serialize)]
+struct NextMedia {
+    media: ListenMedia,
+}
+
+impl ListenParams {
+    fn new(listen: &Listen) -> Self {
+        let ListenContext::Search { query } = &listen.context;
+        Self {
+            media: ListenMedia::track(listen.track_id, Some(listen.quality.format())),
+            kind: 0,
+            stat: ListenStat {
+                seek: listen.seeks,
+                pause: listen.pauses,
+                sync: 0,
+            },
+            lt: listen.heard.as_secs(),
+            ctxt: ListenContextRecord {
+                t: "search_page",
+                id: query.clone(),
+            },
+            payload: BTreeMap::new(),
+            ls: [],
+            ts_listen: listen
+                .started
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs()),
+            is_shuffle: false,
+            stream_id: stream_id(),
+            next_media: listen.next_track_id.map(|id| NextMedia {
+                media: ListenMedia::track(id, None),
+            }),
+        }
+    }
+}
+
+/// A random UUID v4, as the web player gives each Listen. The standard
+/// library's randomly keyed hasher is random enough to tell Listens apart.
+fn stream_id() -> String {
+    let random = || RandomState::new().build_hasher().finish();
+    let mut bytes = [0; 16];
+    bytes[..8].copy_from_slice(&random().to_le_bytes());
+    bytes[8..].copy_from_slice(&random().to_le_bytes());
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
 }
 
 #[derive(Serialize)]

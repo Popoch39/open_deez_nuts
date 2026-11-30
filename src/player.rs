@@ -83,6 +83,16 @@ pub struct Progress {
     pub paused: bool,
 }
 
+/// What was heard of a Track once it stopped playing, for its Listen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Heard {
+    /// Time spent playing: pauses and the parts skipped by seeking left
+    /// out.
+    pub duration: Duration,
+    pub pauses: u32,
+    pub seeks: u32,
+}
+
 /// The audio being heard right now, mixed down to mono, for the
 /// Visualizer.
 #[derive(Debug, Clone, PartialEq)]
@@ -92,9 +102,45 @@ pub struct HeardAudio {
     pub sample_rate: u32,
 }
 
+/// The player's own volume, applied to the samples before they reach the
+/// output, so that the system mixer is left alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Volume(u8);
+
+impl Volume {
+    pub const MAX: Self = Self(100);
+    const STEP: u8 = 5;
+
+    /// Clamped to [`Volume::MAX`].
+    pub fn from_percent(percent: u8) -> Self {
+        Self(percent.min(Self::MAX.0))
+    }
+
+    pub fn percent(self) -> u8 {
+        self.0
+    }
+
+    pub fn louder(self) -> Self {
+        Self::from_percent(self.0.saturating_add(Self::STEP))
+    }
+
+    pub fn quieter(self) -> Self {
+        Self(self.0.saturating_sub(Self::STEP))
+    }
+
+    /// Loudness is heard on a curve rather than in a straight line: a cubic
+    /// one makes every step sound about as large as the others.
+    fn gain(self) -> f32 {
+        (f32::from(self.0) / f32::from(Self::MAX.0)).powi(3)
+    }
+}
+
 pub struct Player {
     sink: Box<dyn AudioSink>,
     playback: Option<Playback>,
+    /// What was heard of the last Track to stop playing, until taken.
+    heard: Option<Heard>,
+    volume: Volume,
 }
 
 struct Playback {
@@ -105,6 +151,12 @@ struct Playback {
     /// Whether the decoder has nothing left.
     exhausted: bool,
     position: Position,
+    /// Heard before the latest seek.
+    heard_before_seek: Duration,
+    /// Where the latest seek landed, or zero.
+    seeked_to: Duration,
+    pauses: u32,
+    seeks: u32,
     /// The latest frames handed to the output, in mono. The output is fed
     /// ahead of what is heard, so this reaches back far enough to hold the
     /// window being heard.
@@ -127,13 +179,15 @@ impl Player {
         Self {
             sink,
             playback: None,
+            heard: None,
+            volume: Volume::MAX,
         }
     }
 
     /// Plays decrypted `media` from its start, in place of whatever was
     /// playing.
     pub fn play(&mut self, media: Vec<u8>, now: Instant) -> Result<(), PlayError> {
-        self.playback = None;
+        self.end_playback(now);
         let decoder = Decoder::new(media).map_err(PlayError::Undecodable)?;
         let format = decoder.format();
         self.sink.begin(format).map_err(PlayError::Output)?;
@@ -143,6 +197,10 @@ impl Player {
             fed_frames: 0,
             exhausted: false,
             position: Position::Running { since: now },
+            heard_before_seek: Duration::ZERO,
+            seeked_to: Duration::ZERO,
+            pauses: 0,
+            seeks: 0,
             handed: VecDeque::new(),
         });
         self.update(now)
@@ -153,7 +211,7 @@ impl Player {
     pub fn update(&mut self, now: Instant) -> Result<(), PlayError> {
         let result = self.feed(now);
         if result.is_err() {
-            self.playback = None;
+            self.end_playback(now);
         }
         result
     }
@@ -177,15 +235,87 @@ impl Player {
             if samples.is_empty() {
                 playback.exhausted = true;
             } else {
+                let gain = self.volume.gain();
+                let samples: Vec<f32> = samples.into_iter().map(|sample| sample * gain).collect();
                 self.sink.play(&samples).map_err(PlayError::Output)?;
                 playback.fed_frames += samples.len() as u64 / channels;
                 playback.remember_handed(&samples);
             }
         }
         if playback.exhausted && elapsed >= playback.fed_duration() {
-            self.playback = None;
+            self.end_playback(now);
         }
         Ok(())
+    }
+
+    /// Moves playback to `target` into the Track, dropping what the output
+    /// still holds. Seeking past the end ends the Track.
+    pub fn seek(&mut self, target: Duration, now: Instant) -> Result<(), PlayError> {
+        if let Some(playback) = &mut self.playback {
+            playback.seeks += 1;
+        }
+        self.move_to(target, now)
+    }
+
+    fn move_to(&mut self, target: Duration, now: Instant) -> Result<(), PlayError> {
+        let result = self.restart_at(target, now);
+        if result.is_err() {
+            self.end_playback(now);
+        }
+        result
+    }
+
+    fn restart_at(&mut self, target: Duration, now: Instant) -> Result<(), PlayError> {
+        let Some(playback) = &mut self.playback else {
+            return Ok(());
+        };
+        let frame = frames_in(target, playback.format.sample_rate);
+        let within = playback
+            .decoder
+            .frames()
+            .is_none_or(|frames| frame < frames)
+            && playback
+                .decoder
+                .seek(frame)
+                .map_err(PlayError::Undecodable)?;
+        if !within {
+            self.stop(now);
+            return Ok(());
+        }
+        playback.heard_before_seek = playback.heard(now);
+        playback.seeked_to = target;
+        playback.fed_frames = frame;
+        // The output drops what it held, so none of it will be heard.
+        playback.handed.clear();
+        playback.exhausted = false;
+        self.sink
+            .begin(playback.format)
+            .map_err(PlayError::Output)?;
+        playback.position = match playback.position {
+            Position::Running { .. } => Position::Running {
+                since: now - target,
+            },
+            Position::Paused { .. } => {
+                // A new stream starts out playing.
+                self.sink.pause();
+                Position::Paused { at: target }
+            }
+        };
+        self.feed(now)
+    }
+
+    pub fn volume(&self) -> Volume {
+        self.volume
+    }
+
+    /// Takes effect at once: what the output holds at the old volume is
+    /// played again at the new one.
+    pub fn set_volume(&mut self, volume: Volume, now: Instant) -> Result<(), PlayError> {
+        self.volume = volume;
+        match self.progress(now) {
+            Some(progress) => self.move_to(progress.elapsed, now),
+            None => Ok(()),
+        }
     }
 
     /// Pauses, or resumes where it was paused.
@@ -196,6 +326,7 @@ impl Player {
         playback.position = match playback.position {
             Position::Running { .. } => {
                 self.sink.pause();
+                playback.pauses += 1;
                 Position::Paused {
                     at: playback.elapsed(now),
                 }
@@ -238,9 +369,25 @@ impl Player {
 
     /// Stops the music, as when the player is closed or another Track is
     /// about to start.
-    pub fn stop(&mut self) {
-        self.playback = None;
+    pub fn stop(&mut self, now: Instant) {
+        self.end_playback(now);
         self.sink.stop();
+    }
+
+    /// What was heard of the last Track to stop playing, once: `None` if
+    /// none has stopped since the last call.
+    pub fn take_heard(&mut self) -> Option<Heard> {
+        self.heard.take()
+    }
+
+    fn end_playback(&mut self, now: Instant) {
+        if let Some(playback) = self.playback.take() {
+            self.heard = Some(Heard {
+                duration: playback.heard(now),
+                pauses: playback.pauses,
+                seeks: playback.seeks,
+            });
+        }
     }
 }
 
@@ -255,6 +402,10 @@ impl Playback {
         } else {
             elapsed
         }
+    }
+
+    fn heard(&self, now: Instant) -> Duration {
+        self.heard_before_seek + self.elapsed(now).saturating_sub(self.seeked_to)
     }
 
     fn remember_handed(&mut self, samples: &[f32]) {
