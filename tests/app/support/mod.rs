@@ -24,7 +24,7 @@ use ratatui::buffer::Cell;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
 pub use audio::MemorySink;
-pub use clock::ManualClock;
+pub use clock::{CLOCK_START_UNIX_SECONDS, ManualClock};
 pub use deezer::{FixtureServer, RecordedRequest, Upstream, read_fixture};
 pub use media::{CHANNELS, SAMPLE_RATE, SyntheticMedia, WebPlayerKey, synthetic_media};
 pub use temp_dir::TempDir;

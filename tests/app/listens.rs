@@ -1,0 +1,284 @@
+use std::time::Duration;
+
+use ratatui::crossterm::event::KeyCode;
+use serde_json::Value;
+
+use crate::playing::{PAUSE, TRACK_ID, TRACK_SECONDS, play_first_result, serve_track};
+use crate::support::{
+    CLOCK_START_UNIX_SECONDS, Harness, SESSION_COOKIE, TEST_ARL, Upstream, read_fixture,
+};
+
+/// The gateway call that reports a Listen, as the Deezer layer sends it.
+const LISTEN_CALL: &str =
+    "/ajax/gw-light.php?method=log.listen&input=3&api_version=1.0&api_token=FAKE_API_TOKEN";
+/// The Listen the web player sent in the prototype, with Deezer's answer.
+const RECORDED_LISTEN: &str = "private_api/listen_report.json";
+
+fn recorded_listen() -> Value {
+    serde_json::from_slice(&read_fixture(RECORDED_LISTEN)).expect("a JSON fixture")
+}
+
+/// Deezer accepts Listens with the answer it gave in the prototype.
+fn accept_listens(harness: &Harness) {
+    let answer = serde_json::to_vec(&recorded_listen()["response"]).expect("JSON");
+    harness
+        .deezer()
+        .serve_body(Upstream::PrivateApi, "POST", LISTEN_CALL, answer);
+}
+
+/// The `params` of every Listen reported so far, oldest first.
+fn listens(harness: &Harness) -> Vec<Value> {
+    harness
+        .deezer()
+        .requests(Upstream::PrivateApi)
+        .into_iter()
+        .filter(|request| request.target == LISTEN_CALL)
+        .map(|request| {
+            let body: Value = serde_json::from_slice(&request.body).expect("a JSON Listen");
+            body["params"].clone()
+        })
+        .collect()
+}
+
+fn only_listen(harness: &Harness) -> Value {
+    let listens = listens(harness);
+    assert_eq!(listens.len(), 1, "{listens:?}");
+    listens[0].clone()
+}
+
+/// Plays the first result again, in place of what is playing.
+fn play_first_result_again(harness: &mut Harness) {
+    harness.press(KeyCode::Char('/'));
+    harness.press(KeyCode::Enter);
+}
+
+#[test]
+fn a_track_heard_to_its_end_is_reported_as_one_listen_when_it_ends() {
+    let mut harness = Harness::launch();
+    serve_track(&harness);
+    accept_listens(&harness);
+    play_first_result(&mut harness);
+
+    harness.advance(Duration::from_secs(2));
+    assert!(listens(&harness).is_empty());
+
+    harness.advance(Duration::from_secs(TRACK_SECONDS as u64));
+    let listen = only_listen(&harness);
+    assert_eq!(listen["media"]["id"], TRACK_ID.to_string());
+    assert_eq!(listen["media"]["type"], "song");
+    assert_eq!(listen["media"]["format"], "FLAC");
+    assert_eq!(listen["lt"], TRACK_SECONDS);
+    assert_eq!(
+        listen["ts_listen"],
+        CLOCK_START_UNIX_SECONDS + PAUSE.as_secs()
+    );
+    assert_eq!(listen["ctxt"]["t"], "search_page");
+    assert_eq!(listen["ctxt"]["id"], "daft punk");
+    assert_eq!(listen["stat"]["pause"], 0);
+    assert!(listen.get("next_media").is_none(), "{listen}");
+
+    harness.advance(Duration::from_secs(10));
+    assert_eq!(listens(&harness).len(), 1);
+}
+
+#[test]
+fn a_listen_is_sent_with_the_session_and_shaped_like_the_web_players() {
+    let mut harness = Harness::launch();
+    serve_track(&harness);
+    accept_listens(&harness);
+    play_first_result(&mut harness);
+    harness.advance(Duration::from_secs(TRACK_SECONDS as u64 + 1));
+
+    let request = harness
+        .deezer()
+        .requests(Upstream::PrivateApi)
+        .into_iter()
+        .find(|request| request.target == LISTEN_CALL)
+        .expect("a Listen was reported");
+    let cookie = request.header("cookie").expect("a cookie was sent");
+    assert!(cookie.contains(&format!("arl={TEST_ARL}")), "{cookie}");
+    assert!(cookie.contains(SESSION_COOKIE), "{cookie}");
+
+    let listen = only_listen(&harness);
+    let recorded = recorded_listen()["request"]["params"].clone();
+    let keys = |value: &Value| {
+        let mut keys: Vec<String> = value
+            .as_object()
+            .expect("an object")
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(keys(&listen), keys(&recorded));
+    for field in ["type", "payload", "ls", "is_shuffle"] {
+        assert_eq!(listen[field], recorded[field], "{field}");
+    }
+    assert_eq!(listen["stat"]["seek"], recorded["stat"]["seek"]);
+    assert_eq!(listen["stat"]["sync"], recorded["stat"]["sync"]);
+    assert_eq!(keys(&listen["stat"]), keys(&recorded["stat"]));
+    assert_eq!(keys(&listen["media"]), keys(&recorded["media"]));
+    assert_eq!(keys(&listen["ctxt"]), keys(&recorded["ctxt"]));
+    assert_uuid_v4(listen["stream_id"].as_str().expect("a string"));
+}
+
+fn assert_uuid_v4(text: &str) {
+    let groups: Vec<&str> = text.split('-').collect();
+    assert_eq!(
+        groups.iter().map(|group| group.len()).collect::<Vec<_>>(),
+        [8, 4, 4, 4, 12],
+        "{text}"
+    );
+    assert!(
+        text.chars()
+            .all(|character| character == '-' || matches!(character, '0'..='9' | 'a'..='f')),
+        "{text}"
+    );
+    assert!(groups[2].starts_with('4'), "{text}");
+    assert!(groups[3].starts_with(['8', '9', 'a', 'b']), "{text}");
+}
+
+#[test]
+fn starting_another_track_reports_the_one_it_replaces_and_names_the_next() {
+    let mut harness = Harness::launch();
+    let media = serve_track(&harness);
+    accept_listens(&harness);
+    play_first_result(&mut harness);
+    harness.advance(Duration::from_secs(2));
+
+    play_first_result_again(&mut harness);
+
+    let listen = only_listen(&harness);
+    assert_eq!(listen["lt"], 2);
+    assert_eq!(listen["next_media"]["media"]["id"], TRACK_ID.to_string());
+    assert_eq!(listen["next_media"]["media"]["type"], "song");
+
+    harness.advance(Duration::from_secs(TRACK_SECONDS as u64 + 1));
+    let listens = listens(&harness);
+    assert_eq!(listens.len(), 2, "{listens:?}");
+    assert_eq!(listens[1]["lt"], TRACK_SECONDS);
+    assert_eq!(
+        listens[1]["ts_listen"],
+        CLOCK_START_UNIX_SECONDS + PAUSE.as_secs() + 2
+    );
+    assert_ne!(listens[0]["stream_id"], listens[1]["stream_id"]);
+    assert_eq!(harness.audio().samples(), media.samples);
+}
+
+#[test]
+fn time_spent_paused_is_not_counted_but_each_pause_is() {
+    let mut harness = Harness::launch();
+    serve_track(&harness);
+    accept_listens(&harness);
+    play_first_result(&mut harness);
+    harness.advance(Duration::from_secs(1));
+    harness.press(KeyCode::Char(' '));
+    harness.advance(Duration::from_secs(3));
+    harness.press(KeyCode::Char(' '));
+    harness.advance(Duration::from_millis(1500));
+
+    harness.press(KeyCode::Char('q'));
+
+    let listen = only_listen(&harness);
+    assert_eq!(listen["lt"], 2);
+    assert_eq!(listen["stat"]["pause"], 1);
+}
+
+#[test]
+fn closing_odn_reports_the_track_being_played() {
+    let mut harness = Harness::launch();
+    serve_track(&harness);
+    accept_listens(&harness);
+    play_first_result(&mut harness);
+    harness.advance(Duration::from_secs(3));
+
+    harness.press(KeyCode::Char('q'));
+
+    let listen = only_listen(&harness);
+    assert_eq!(listen["lt"], 3);
+    assert!(listen.get("next_media").is_none(), "{listen}");
+}
+
+#[test]
+fn a_track_that_never_started_playing_is_not_reported() {
+    let mut harness = Harness::launch();
+    serve_track(&harness);
+    accept_listens(&harness);
+    harness
+        .deezer()
+        .hold(Upstream::Cdn, "GET", crate::playing::MEDIA_FILE);
+    play_first_result(&mut harness);
+
+    harness.press(KeyCode::Char('q'));
+
+    assert!(listens(&harness).is_empty());
+    harness
+        .deezer()
+        .release(Upstream::Cdn, "GET", crate::playing::MEDIA_FILE);
+}
+
+#[test]
+fn a_report_deezer_refuses_does_not_interrupt_playback() {
+    let mut harness = Harness::launch();
+    let media = serve_track(&harness);
+    harness.deezer().serve(
+        Upstream::PrivateApi,
+        "POST",
+        LISTEN_CALL,
+        "private_api/gw_error_invalid_api_token.json",
+    );
+    play_first_result(&mut harness);
+    harness.advance(Duration::from_secs(2));
+
+    play_first_result_again(&mut harness);
+    harness.advance(Duration::from_secs(2));
+
+    assert_eq!(listens(&harness).len(), 1);
+    let screen = harness.screen();
+    assert!(screen.contains("0:02"), "{screen}");
+    assert!(!screen.contains("Nothing is playing"), "{screen}");
+    let heard = harness.audio().samples();
+    assert!(!heard.is_empty());
+    assert_eq!(heard[..], media.samples[..heard.len()]);
+}
+
+#[test]
+fn a_report_that_cannot_reach_deezer_does_not_interrupt_playback() {
+    // No answer is served for Listens: the server answers 404.
+    let mut harness = Harness::launch();
+    serve_track(&harness);
+    play_first_result(&mut harness);
+    harness.advance(Duration::from_secs(2));
+
+    play_first_result_again(&mut harness);
+    harness.advance(Duration::from_secs(2));
+
+    assert_eq!(listens(&harness).len(), 1);
+    let screen = harness.screen();
+    assert!(screen.contains("0:02"), "{screen}");
+    assert!(!screen.contains("Nothing is playing"), "{screen}");
+}
+
+#[test]
+fn a_listen_beyond_the_rate_limit_waits_for_its_turn_instead_of_being_dropped() {
+    let mut harness = Harness::launch();
+    serve_track(&harness);
+    accept_listens(&harness);
+    play_first_result(&mut harness);
+    // Sign-in, the search and the Track's media took 5 requests: 5 more
+    // searches use up the window.
+    harness.press(KeyCode::Char('/'));
+    for character in "abcde".chars() {
+        harness.press(KeyCode::Char(character));
+        harness.advance(Duration::from_millis(400));
+    }
+    harness.press(KeyCode::Esc);
+
+    harness.press(KeyCode::Char('q'));
+    assert!(listens(&harness).is_empty());
+
+    harness.advance(Duration::from_secs(10));
+    let listen = only_listen(&harness);
+    assert_eq!(listen["lt"], 2);
+}

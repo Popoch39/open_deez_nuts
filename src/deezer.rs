@@ -11,7 +11,7 @@ mod stream_key;
 use std::fmt;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crate::clock::Clock;
 use rate_limit::RateLimiter;
@@ -62,6 +62,8 @@ pub enum Error {
     Http(reqwest::Error),
     /// Deezer answered with an error of its own in the response body.
     Api { code: u32, message: String },
+    /// The private gateway answered with errors of its own.
+    Refused(String),
 }
 
 impl fmt::Display for Error {
@@ -71,6 +73,7 @@ impl fmt::Display for Error {
             Self::Api { code, message } => {
                 write!(formatter, "Deezer refused the request ({code}): {message}")
             }
+            Self::Refused(errors) => write!(formatter, "Deezer refused the request: {errors}"),
         }
     }
 }
@@ -172,6 +175,28 @@ impl From<reqwest::Error> for LoadError {
     }
 }
 
+/// One play of a Track, to report to Deezer once it is over for the player
+/// (ADR 0002).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listen {
+    pub track_id: u64,
+    pub context: ListenContext,
+    /// When the Track started playing.
+    pub started: SystemTime,
+    /// Time spent playing, pauses left out.
+    pub heard: Duration,
+    pub pauses: u32,
+    /// The Track that took over, when another one did.
+    pub next_track_id: Option<u64>,
+}
+
+/// Where the Listener started the Track from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListenContext {
+    /// From the results of this search.
+    Search { query: String },
+}
+
 /// The request was not sent, to stay within the client-side rate limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RateLimited {
@@ -250,6 +275,19 @@ impl Deezer {
             let encrypted = media.download(&url).await?;
             Ok(decrypt_stream(track_id, &key, encrypted))
         })
+    }
+
+    /// Reports `listen` to Deezer, as its web player does when a Track is
+    /// over.
+    pub fn report_listen(
+        &self,
+        session: &Session,
+        listen: &Listen,
+    ) -> Result<impl Future<Output = Result<(), Error>> + Send + 'static, RateLimited> {
+        self.take_request_slots(1)?;
+        Ok(self
+            .private_api
+            .report_listen(session, listen, media::FORMAT))
     }
 
     /// Takes `requests` slots at once, or none.

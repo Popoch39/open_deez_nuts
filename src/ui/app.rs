@@ -1,7 +1,8 @@
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -16,7 +17,8 @@ use super::{footer, theme};
 use crate::arl_store::ArlStore;
 use crate::clock::Clock;
 use crate::deezer::{
-    self, Arl, ConfiguredKey, Deezer, KeyError, LoadError, Session, SignInError, Track,
+    self, Arl, ConfiguredKey, Deezer, KeyError, Listen, ListenContext, LoadError, Session,
+    SignInError, Track,
 };
 use crate::player::{PlayError, Player};
 
@@ -42,6 +44,7 @@ enum Completion {
     Search(SearchId, Result<Vec<Track>, deezer::Error>),
     SignIn(Result<Session, SignInError>),
     TrackLoaded(LoadId, Result<Vec<u8>, LoadError>),
+    ListenReported,
 }
 
 enum Account {
@@ -57,6 +60,9 @@ struct LoadId(u64);
 /// The Track last started, from Enter until it ends.
 struct Current {
     track: Track,
+    context: ListenContext,
+    /// When the Track started playing, once it has.
+    started: Option<SystemTime>,
     status: Status,
 }
 
@@ -80,6 +86,11 @@ pub struct App {
     search: SearchPopup,
     current: Option<Current>,
     last_load: LoadId,
+    /// Listens waiting to be sent, oldest first.
+    pending_listens: VecDeque<Listen>,
+    /// Until when the rate limit holds pending Listens back.
+    listens_postponed_until: Option<Instant>,
+    listens_in_flight: usize,
     completions: (Sender<Completion>, Receiver<Completion>),
     in_flight_requests: usize,
     quit: bool,
@@ -105,6 +116,9 @@ impl App {
             search: SearchPopup::new(),
             current: None,
             last_load: LoadId(0),
+            pending_listens: VecDeque::new(),
+            listens_postponed_until: None,
+            listens_in_flight: 0,
             completions: channel(),
             in_flight_requests: 0,
             quit: false,
@@ -142,7 +156,10 @@ impl App {
             match self.search.handle_key(key, now) {
                 KeyOutcome::Handled => return,
                 KeyOutcome::Play(track) => {
-                    self.start(track, now);
+                    let context = ListenContext::Search {
+                        query: self.search.searched().to_owned(),
+                    };
+                    self.start(track, context, now);
                     return;
                 }
                 KeyOutcome::Ignored => {}
@@ -159,11 +176,14 @@ impl App {
     }
 
     /// Stops what was playing and loads `track` in its place.
-    fn start(&mut self, track: Track, now: Instant) {
-        self.services.player.stop();
+    fn start(&mut self, track: Track, context: ListenContext, now: Instant) {
+        self.services.player.stop(now);
+        self.listen_ended(Some(track.id));
         self.last_load = LoadId(self.last_load.0 + 1);
         self.current = Some(Current {
             track,
+            context,
+            started: None,
             status: Status::Loading {
                 load: self.last_load,
                 send_at: Some(now),
@@ -180,12 +200,14 @@ impl App {
                 Completion::Search(search, result) => self.search.receive(search, result),
                 Completion::SignIn(verdict) => self.sign_in_finished(verdict),
                 Completion::TrackLoaded(load, media) => self.track_loaded(load, media),
+                Completion::ListenReported => self.listens_in_flight -= 1,
             }
         }
         let now = self.services.clock.now();
         self.start_due_sign_in(now);
         self.start_due_load(now);
         self.follow_playback(now);
+        self.start_due_listens(now);
         if let Some(query) = self.search.due_search(now) {
             match self.services.deezer.search_tracks(query) {
                 Ok(request) => {
@@ -220,6 +242,7 @@ impl App {
         let Some(Current {
             track,
             status: Status::Loading { load, send_at },
+            ..
         }) = &mut self.current
         else {
             return;
@@ -247,7 +270,10 @@ impl App {
         let now = self.services.clock.now();
         current.status = match media {
             Ok(media) => match self.services.player.play(media, now) {
-                Ok(()) => Status::Playing,
+                Ok(()) => {
+                    current.started = Some(self.services.clock.system_time());
+                    Status::Playing
+                }
                 Err(error) => Status::Failed(play_failure(&error)),
             },
             Err(error) => Status::Failed(load_failure(error, &self.services.config_path)),
@@ -264,9 +290,81 @@ impl App {
         }
         if let Err(error) = self.services.player.update(now) {
             current.status = Status::Failed(play_failure(&error));
+            self.listen_ended(None);
         } else if self.services.player.progress(now).is_none() {
+            self.listen_ended(None);
             self.current = None;
         }
+    }
+
+    /// Queues the Listen of the current Track if it has stopped playing,
+    /// as the web player reports a Listen when its Track is over for it,
+    /// naming the Track that takes over if one does.
+    fn listen_ended(&mut self, next_track_id: Option<u64>) {
+        let Some(heard) = self.services.player.take_heard() else {
+            return;
+        };
+        let Some(Current {
+            track,
+            context,
+            started: Some(started),
+            ..
+        }) = &self.current
+        else {
+            return;
+        };
+        self.pending_listens.push_back(Listen {
+            track_id: track.id,
+            context: context.clone(),
+            started: *started,
+            heard: heard.duration,
+            pauses: heard.pauses,
+            next_track_id,
+        });
+    }
+
+    /// Sends the pending Listens the rate limit allows; the others wait for
+    /// their turn, since every Listen must reach Deezer (ADR 0002).
+    fn start_due_listens(&mut self, now: Instant) {
+        let Account::SignedIn(session) = &self.account else {
+            return;
+        };
+        if self
+            .listens_postponed_until
+            .is_some_and(|until| now < until)
+        {
+            return;
+        }
+        self.listens_postponed_until = None;
+        let mut requests = Vec::new();
+        while let Some(listen) = self.pending_listens.front() {
+            match self.services.deezer.report_listen(session, listen) {
+                Ok(request) => {
+                    self.pending_listens.pop_front();
+                    requests.push(request);
+                }
+                Err(limited) => {
+                    self.listens_postponed_until = Some(now + limited.retry_after);
+                    break;
+                }
+            }
+        }
+        for request in requests {
+            self.listens_in_flight += 1;
+            self.spawn(async move {
+                // A failed report must not interrupt the music, and is not
+                // retried: Deezer may have counted it even if its answer was
+                // lost, and a Listen counted twice is as wrong as one missed.
+                let _ = request.await;
+                Completion::ListenReported
+            });
+        }
+    }
+
+    /// Whether Listens are still on their way to Deezer, so that closing
+    /// the player can wait for them.
+    pub fn is_reporting_listens(&self) -> bool {
+        !self.pending_listens.is_empty() || self.listens_in_flight > 0
     }
 
     fn sign_in_finished(&mut self, verdict: Result<Session, SignInError>) {
@@ -310,7 +408,9 @@ impl App {
     }
 
     fn quit(&mut self) {
-        self.services.player.stop();
+        let now = self.services.clock.now();
+        self.services.player.stop(now);
+        self.listen_ended(None);
         self.quit = true;
     }
 

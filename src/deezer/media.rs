@@ -10,7 +10,7 @@ use super::LoadError;
 /// The only cipher this player can decrypt.
 const CIPHER: &str = "BF_CBC_STRIPE";
 /// One quality for now: lossless, which paying accounts are offered.
-const FORMAT: &str = "FLAC";
+pub(super) const FORMAT: &str = "FLAC";
 
 #[derive(Clone)]
 pub struct MediaService {

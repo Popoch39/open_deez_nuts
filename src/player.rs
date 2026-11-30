@@ -78,9 +78,19 @@ pub struct Progress {
     pub paused: bool,
 }
 
+/// What was heard of a Track once it stopped playing, for its Listen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Heard {
+    /// Time spent playing, pauses left out.
+    pub duration: Duration,
+    pub pauses: u32,
+}
+
 pub struct Player {
     sink: Box<dyn AudioSink>,
     playback: Option<Playback>,
+    /// What was heard of the last Track to stop playing, until taken.
+    heard: Option<Heard>,
 }
 
 struct Playback {
@@ -91,6 +101,7 @@ struct Playback {
     /// Whether the decoder has nothing left.
     exhausted: bool,
     position: Position,
+    pauses: u32,
 }
 
 enum Position {
@@ -109,13 +120,14 @@ impl Player {
         Self {
             sink,
             playback: None,
+            heard: None,
         }
     }
 
     /// Plays decrypted `media` from its start, in place of whatever was
     /// playing.
     pub fn play(&mut self, media: Vec<u8>, now: Instant) -> Result<(), PlayError> {
-        self.playback = None;
+        self.end_playback(now);
         let decoder = Decoder::new(media).map_err(PlayError::Undecodable)?;
         let format = decoder.format();
         self.sink.begin(format).map_err(PlayError::Output)?;
@@ -125,6 +137,7 @@ impl Player {
             fed_frames: 0,
             exhausted: false,
             position: Position::Running { since: now },
+            pauses: 0,
         });
         self.update(now)
     }
@@ -134,7 +147,7 @@ impl Player {
     pub fn update(&mut self, now: Instant) -> Result<(), PlayError> {
         let result = self.feed(now);
         if result.is_err() {
-            self.playback = None;
+            self.end_playback(now);
         }
         result
     }
@@ -163,7 +176,7 @@ impl Player {
             }
         }
         if playback.exhausted && elapsed >= playback.fed_duration() {
-            self.playback = None;
+            self.end_playback(now);
         }
         Ok(())
     }
@@ -176,6 +189,7 @@ impl Player {
         playback.position = match playback.position {
             Position::Running { .. } => {
                 self.sink.pause();
+                playback.pauses += 1;
                 Position::Paused {
                     at: playback.elapsed(now),
                 }
@@ -201,9 +215,24 @@ impl Player {
 
     /// Stops the music, as when the player is closed or another Track is
     /// about to start.
-    pub fn stop(&mut self) {
-        self.playback = None;
+    pub fn stop(&mut self, now: Instant) {
+        self.end_playback(now);
         self.sink.stop();
+    }
+
+    /// What was heard of the last Track to stop playing, once: `None` if
+    /// none has stopped since the last call.
+    pub fn take_heard(&mut self) -> Option<Heard> {
+        self.heard.take()
+    }
+
+    fn end_playback(&mut self, now: Instant) {
+        if let Some(playback) = self.playback.take() {
+            self.heard = Some(Heard {
+                duration: playback.elapsed(now),
+                pauses: playback.pauses,
+            });
+        }
     }
 }
 
