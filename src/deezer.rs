@@ -4,6 +4,8 @@
 mod private_api;
 mod public_api;
 mod rate_limit;
+mod stream_cipher;
+mod stream_key;
 
 use std::fmt;
 use std::future::Future;
@@ -12,6 +14,8 @@ use std::time::Duration;
 
 use crate::clock::Clock;
 use rate_limit::RateLimiter;
+pub use stream_cipher::decrypt_stream;
+pub use stream_key::{KeyFingerprint, StreamKey};
 
 /// Requests allowed to Deezer in any `RATE_LIMIT_WINDOW`.
 const RATE_LIMIT_REQUESTS: usize = 10;
