@@ -74,6 +74,10 @@ struct Response {
 #[derive(Default)]
 struct State {
     routes: HashMap<Route, Response>,
+    /// Answers given only to requests whose body contains the text, checked
+    /// before `routes`: the private API and the media service take the
+    /// Track a request is about in its body, not in its target.
+    routes_by_body: Vec<(Route, String, Response)>,
     requests: Vec<(Upstream, RecordedRequest)>,
     /// Routes whose responses wait until the test releases them.
     held_routes: HashSet<Route>,
@@ -186,6 +190,26 @@ impl FixtureServer {
                 headers: Vec::new(),
             },
         );
+    }
+
+    /// Like [`Self::serve_body`], for requests whose body contains
+    /// `needle` only. The latest answer given for a needle wins.
+    pub fn serve_body_matching(
+        &self,
+        upstream: Upstream,
+        method: &str,
+        target: &str,
+        needle: &str,
+        body: Vec<u8>,
+    ) {
+        self.lock().routes_by_body.push((
+            (upstream, method.to_owned(), target.to_owned()),
+            needle.to_owned(),
+            Response {
+                body,
+                headers: Vec::new(),
+            },
+        ));
     }
 
     fn insert_route(&self, upstream: Upstream, method: &str, target: &str, response: Response) {
@@ -363,6 +387,16 @@ async fn route(
     let route = (upstream, method.clone(), target.clone());
     // Subscribed before checking, so a release in between is not missed.
     let mut releases = shared.releases.subscribe();
+    let matching = |state: &State| {
+        state
+            .routes_by_body
+            .iter()
+            .rev()
+            .find(|(by_body, needle, _)| {
+                *by_body == route && String::from_utf8_lossy(&body).contains(needle.as_str())
+            })
+            .map(|(_, _, response)| response.clone())
+    };
     let held = {
         let mut state = shared.lock();
         state.requests.push((
@@ -371,7 +405,7 @@ async fn route(
                 method,
                 target,
                 headers,
-                body,
+                body: body.clone(),
             },
         ));
         let held = state.held_routes.contains(&route);
@@ -391,5 +425,6 @@ async fn route(
             state.held_requests.swap_remove(index);
         }
     }
-    shared.lock().routes.get(&route).cloned()
+    let state = shared.lock();
+    matching(&state).or_else(|| state.routes.get(&route).cloned())
 }

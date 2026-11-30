@@ -28,7 +28,7 @@ pub use clock::ManualClock;
 pub use deezer::{FixtureServer, RecordedRequest, Upstream, read_fixture};
 pub use media::{
     CHANNELS, MP3_SAMPLE_RATE, SAMPLE_RATE, SyntheticMedia, WebPlayerKey, synthetic_media,
-    synthetic_mp3,
+    synthetic_media_of, synthetic_mp3,
 };
 pub use temp_dir::TempDir;
 

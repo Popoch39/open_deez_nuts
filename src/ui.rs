@@ -8,5 +8,6 @@ mod playback_screen;
 mod search_popup;
 mod sign_in_screen;
 mod theme;
+mod visualizer;
 
 pub use app::{App, Services};

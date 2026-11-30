@@ -11,13 +11,13 @@ use crate::support::{
 pub(crate) const TRACK_ID: u64 = 3135556;
 pub(crate) const TRACK_SECONDS: usize = 5;
 
-const LIST_DATA_CALL: &str =
+pub(crate) const LIST_DATA_CALL: &str =
     "/ajax/gw-light.php?method=song.getListData&input=3&api_version=1.0&api_token=FAKE_API_TOKEN";
 pub(crate) const MEDIA_URL_CALL: &str = "/v1/get_url";
 /// Where the recorded media URL points, on the CDN.
 const MEDIA_FILE: &str = "/media/1/FAKE_PATH?FAKE_QUERY";
 /// The host of the recorded media URL.
-const RECORDED_CDN: &str = "https://cdnt-proxy.dzcdn.net";
+pub(crate) const RECORDED_CDN: &str = "https://cdnt-proxy.dzcdn.net";
 
 const SEARCH_TITLE: &str = "\u{f002} Search";
 /// What the elapsed part of the progress bar is drawn with.
@@ -66,7 +66,7 @@ pub(crate) fn serve_media(
     media
 }
 
-fn recorded_media_urls() -> String {
+pub(crate) fn recorded_media_urls() -> String {
     String::from_utf8(read_fixture("media/get_url.json")).expect("UTF-8 fixture")
 }
 

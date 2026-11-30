@@ -3,18 +3,20 @@
 use std::time::Duration;
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Flex, Layout, Rect};
+use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
 
-use super::{icons, theme};
+use super::{icons, theme, visualizer};
 use crate::deezer::Track;
-use crate::player::Progress;
+use crate::player::{HeardAudio, Progress};
 
 /// What the screen shows about the Track that was last started.
 pub struct NowPlaying<'a> {
     pub track: &'a Track,
     pub state: State<'a>,
+    /// What the Visualizer shows; `None` while nothing is heard.
+    pub heard_audio: Option<HeardAudio>,
 }
 
 pub enum State<'a> {
@@ -26,9 +28,18 @@ pub enum State<'a> {
 
 /// Columns kept clear on each side of the details and the progress bar.
 const MARGIN: u16 = 4;
+/// Rows the details, the state, the progress bar and the next Track need.
+const DETAILS_HEIGHT: u16 = 11;
 
+/// `next`: the Track that plays after the current one, if one is known.
 /// `offline`: Deezer could not be reached the last time it was asked.
-pub fn render(frame: &mut Frame, area: Rect, now_playing: Option<&NowPlaying<'_>>, offline: bool) {
+pub fn render(
+    frame: &mut Frame,
+    area: Rect,
+    now_playing: Option<&NowPlaying<'_>>,
+    next: Option<&Track>,
+    offline: bool,
+) {
     let accent = theme::DEFAULT_ACCENT;
     let mut block = Block::bordered()
         .border_type(BorderType::Rounded)
@@ -53,16 +64,21 @@ pub fn render(frame: &mut Frame, area: Rect, now_playing: Option<&NowPlaying<'_>
         render_empty_state(frame, inner);
         return;
     };
-    let [details, _, state, _, progress] = Layout::vertical([
+    let [upper_half, lower_half] =
+        Layout::vertical([Constraint::Min(DETAILS_HEIGHT), Constraint::Percentage(50)])
+            .areas(inner);
+    let [details, _, state, _, progress, _, next_area] = Layout::vertical([
         Constraint::Length(3),
         Constraint::Length(1),
         Constraint::Length(3),
+        Constraint::Length(1),
+        Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
     ])
     .flex(Flex::Center)
     .horizontal_margin(MARGIN)
-    .areas(inner);
+    .areas(upper_half);
 
     let track = now_playing.track;
     frame.render_widget(
@@ -84,6 +100,22 @@ pub fn render(frame: &mut Frame, area: Rect, now_playing: Option<&NowPlaying<'_>
             playing.total.or(Some(track.duration)),
         ),
         State::Failed(_) => {}
+    }
+    visualizer::render(
+        frame,
+        lower_half.inner(Margin::new(MARGIN, 0)),
+        now_playing.heard_audio.as_ref(),
+    );
+    if let Some(next) = next {
+        frame.render_widget(
+            Line::from(vec![
+                Span::styled(format!("{} Next  ", icons::NEXT), theme::dimmed()),
+                Span::raw(next.title.as_str()),
+                Span::styled(format!(" · {}", next.artist), theme::dimmed()),
+            ])
+            .centered(),
+            next_area,
+        );
     }
 }
 
