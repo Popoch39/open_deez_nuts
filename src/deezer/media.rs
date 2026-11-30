@@ -9,8 +9,36 @@ use super::{Error, LoadError};
 
 /// The only cipher this player can decrypt.
 const CIPHER: &str = "BF_CBC_STRIPE";
-/// One quality for now: lossless, which paying accounts are offered.
-const FORMAT: &str = "FLAC";
+
+/// A format the media service serves Tracks in, ordered best first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quality {
+    #[default]
+    Flac,
+    Mp3_320,
+    Mp3_128,
+}
+
+impl Quality {
+    const BEST_FIRST: [Self; 3] = [Self::Flac, Self::Mp3_320, Self::Mp3_128];
+
+    /// Every quality no better than `self`, best first.
+    fn and_below(self) -> impl Iterator<Item = Self> {
+        Self::BEST_FIRST
+            .into_iter()
+            .filter(move |quality| *quality >= self)
+    }
+
+    /// What the media service calls it.
+    fn format(self) -> &'static str {
+        match self {
+            Self::Flac => "FLAC",
+            Self::Mp3_320 => "MP3_320",
+            Self::Mp3_128 => "MP3_128",
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct MediaService {
@@ -26,12 +54,16 @@ impl MediaService {
         }
     }
 
-    /// Where to download the media of the Track `track_token` stands for.
+    /// Where to download the media of the Track `track_token` stands for,
+    /// in the best format the account and the Track allow up to
+    /// `max_quality`. The media service picks among the formats asked for.
     pub fn media_url(
         &self,
         license_token: &str,
         track_token: &str,
+        max_quality: Quality,
     ) -> impl Future<Output = Result<String, LoadError>> + Send + 'static {
+        let formats: Vec<&'static str> = max_quality.and_below().map(Quality::format).collect();
         let request = self
             .http
             .post(format!("{}/v1/get_url", self.base_url))
@@ -39,10 +71,13 @@ impl MediaService {
                 license_token,
                 media: [MediaChoice {
                     kind: "FULL",
-                    formats: [FormatChoice {
-                        cipher: CIPHER,
-                        format: FORMAT,
-                    }],
+                    formats: formats
+                        .iter()
+                        .map(|&format| FormatChoice {
+                            cipher: CIPHER,
+                            format,
+                        })
+                        .collect(),
                 }],
                 track_tokens: [track_token],
             });
@@ -55,8 +90,18 @@ impl MediaService {
                 return Err(LoadError::Unavailable(error.message));
             }
             let media = track.media.into_iter().next().ok_or_else(|| {
-                LoadError::Unavailable(format!("Deezer has no {FORMAT} media for this Track."))
+                LoadError::Unavailable(format!(
+                    "Deezer has no media for this Track in {}.",
+                    formats.join(", ")
+                ))
             })?;
+            // A format above the cap would break the Listener's setting.
+            if !formats.contains(&media.format.as_str()) {
+                return Err(LoadError::Changed(format!(
+                    "the media service served {}, which was not asked for",
+                    media.format
+                )));
+            }
             if media.cipher.kind != CIPHER {
                 return Err(LoadError::Changed(format!(
                     "the media is encrypted with {}, not {CIPHER}",
@@ -103,7 +148,7 @@ struct MediaRequest<'a> {
 struct MediaChoice {
     #[serde(rename = "type")]
     kind: &'static str,
-    formats: [FormatChoice; 1],
+    formats: Vec<FormatChoice>,
 }
 
 #[derive(Serialize)]
@@ -128,6 +173,7 @@ struct TrackMedia {
 
 #[derive(Deserialize)]
 struct MediaRecord {
+    format: String,
     cipher: CipherRecord,
     sources: Vec<SourceRecord>,
 }
