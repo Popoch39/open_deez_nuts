@@ -1,0 +1,19 @@
+[package]
+name = "odn"
+version = "0.1.0"
+edition = "2024"
+description = "Unofficial terminal music player for paying Deezer subscribers"
+license = "MIT"
+repository = "https://github.com/Popoch39/open_deez_nuts"
+readme = "README.md"
+
+[[bin]]
+name = "odn"
+path = "src/main.rs"
+
+[dependencies]
+ratatui = "0.30"
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync"] }

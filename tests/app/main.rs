@@ -1,0 +1,9 @@
+//! Tests that drive the whole application through the headless harness.
+//! One binary for all of them, so that every part of the harness is used
+//! somewhere and later features add a module here.
+
+mod support;
+
+mod harness;
+mod playback_screen;
+mod quitting;

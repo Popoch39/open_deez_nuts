@@ -1,0 +1,27 @@
+{
+  "data": [
+    {
+      "id": 3135556,
+      "readable": true,
+      "title": "One More Time",
+      "title_short": "One More Time",
+      "duration": 320,
+      "rank": 900000,
+      "explicit_lyrics": false,
+      "preview": "",
+      "artist": {
+        "id": 27,
+        "name": "Daft Punk",
+        "type": "artist"
+      },
+      "album": {
+        "id": 302127,
+        "title": "Discovery",
+        "cover_medium": "",
+        "type": "album"
+      },
+      "type": "track"
+    }
+  ],
+  "total": 1
+}
