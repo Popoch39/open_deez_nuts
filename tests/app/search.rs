@@ -87,7 +87,11 @@ fn type_text(harness: &mut Harness, text: &str) {
 #[test]
 fn the_search_popup_is_open_with_focus_in_the_field_at_launch() {
     let mut harness = Harness::launch();
-    assert!(harness.screen().contains(POPUP_TITLE), "{}", harness.screen());
+    assert!(
+        harness.screen().contains(POPUP_TITLE),
+        "{}",
+        harness.screen()
+    );
 
     type_text(&mut harness, "daft");
 
@@ -253,7 +257,12 @@ fn outside_the_field_arrow_keys_and_vim_keys_both_navigate() {
 }
 
 fn footer(harness: &Harness) -> String {
-    harness.screen().lines().last().unwrap_or_default().to_owned()
+    harness
+        .screen()
+        .lines()
+        .last()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 #[test]
@@ -292,6 +301,25 @@ fn outside_the_field_q_quits() {
     harness.press(KeyCode::Char('q'));
 
     assert!(harness.has_quit());
+}
+
+#[test]
+fn searches_beyond_the_rate_limit_wait_for_their_turn() {
+    let mut harness = Harness::launch();
+    let typing_pause = Duration::from_millis(400);
+
+    for _ in 0..11 {
+        harness.press(KeyCode::Char('a'));
+        harness.advance(typing_pause);
+    }
+    assert_eq!(search_targets(&harness).len(), 10);
+    let screen = harness.screen();
+    assert!(screen.contains(SKELETON), "{screen}");
+
+    harness.advance(Duration::from_secs(6));
+    let targets = search_targets(&harness);
+    assert_eq!(targets.len(), 11);
+    assert_eq!(targets[10], format!("/search/track?q={}", "a".repeat(11)));
 }
 
 #[test]

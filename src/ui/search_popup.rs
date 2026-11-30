@@ -151,6 +151,12 @@ impl SearchPopup {
         self.latest
     }
 
+    /// Records that the due search must wait until `until` to be sent.
+    pub fn search_postponed(&mut self, until: Instant) {
+        self.send_at = Some(until);
+        self.results = Results::Loading;
+    }
+
     pub fn receive(&mut self, search: SearchId, result: Result<Vec<Track>, deezer::Error>) {
         if search != self.latest {
             return;
@@ -205,7 +211,9 @@ impl SearchPopup {
             ]),
             area,
         );
-        let cursor_x = area.x.saturating_add(u16::try_from(width).unwrap_or(u16::MAX));
+        let cursor_x = area
+            .x
+            .saturating_add(u16::try_from(width).unwrap_or(u16::MAX));
         frame.set_cursor_position(Position::new(cursor_x.min(area.right()), area.y));
     }
 

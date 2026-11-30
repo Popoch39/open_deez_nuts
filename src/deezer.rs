@@ -2,10 +2,19 @@
 //! one interface (ADR 0002).
 
 mod public_api;
+mod rate_limit;
 
 use std::fmt;
 use std::future::Future;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use crate::clock::Clock;
+use rate_limit::RateLimiter;
+
+/// Requests allowed to Deezer in any `RATE_LIMIT_WINDOW`.
+const RATE_LIMIT_REQUESTS: usize = 10;
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(10);
 
 /// Base URLs of the two Deezer upstreams. Injected so that tests can point
 /// them at a local server replaying recorded responses.
@@ -56,6 +65,13 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// The request was not sent, to stay within the client-side rate limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateLimited {
+    /// How long until a request can be sent.
+    pub retry_after: Duration,
+}
+
 impl From<reqwest::Error> for Error {
     fn from(error: reqwest::Error) -> Self {
         Self::Http(error)
@@ -65,12 +81,16 @@ impl From<reqwest::Error> for Error {
 /// The one entry point to Deezer for the rest of the application.
 pub struct Deezer {
     public_api: public_api::PublicApi,
+    clock: Arc<dyn Clock>,
+    rate_limiter: Mutex<RateLimiter>,
 }
 
 impl Deezer {
-    pub fn new(endpoints: Endpoints) -> Self {
+    pub fn new(endpoints: Endpoints, clock: Arc<dyn Clock>) -> Self {
         Self {
             public_api: public_api::PublicApi::new(endpoints.public_api),
+            clock,
+            rate_limiter: Mutex::new(RateLimiter::new(RATE_LIMIT_REQUESTS, RATE_LIMIT_WINDOW)),
         }
     }
 
@@ -79,7 +99,16 @@ impl Deezer {
     pub fn search_tracks(
         &self,
         query: &str,
-    ) -> impl Future<Output = Result<Vec<Track>, Error>> + Send + 'static {
-        self.public_api.search_tracks(query)
+    ) -> Result<impl Future<Output = Result<Vec<Track>, Error>> + Send + 'static, RateLimited> {
+        self.take_request_slot()?;
+        Ok(self.public_api.search_tracks(query))
+    }
+
+    fn take_request_slot(&self) -> Result<(), RateLimited> {
+        self.rate_limiter
+            .lock()
+            .expect("rate limiter lock poisoned")
+            .acquire(self.clock.now())
+            .map_err(|retry_after| RateLimited { retry_after })
     }
 }

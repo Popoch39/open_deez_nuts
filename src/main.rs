@@ -14,9 +14,10 @@ const FRAME_INTERVAL: Duration = Duration::from_millis(50);
 
 fn main() -> io::Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
+    let clock = Arc::new(SystemClock);
     let app = App::new(Services {
-        clock: Arc::new(SystemClock),
-        deezer: Deezer::new(Endpoints::production()),
+        clock: clock.clone(),
+        deezer: Deezer::new(Endpoints::production(), clock),
         player: Player::new(Box::new(DiscardingSink)),
         runtime: runtime.handle().clone(),
     });

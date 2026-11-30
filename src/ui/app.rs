@@ -93,9 +93,13 @@ impl App {
         }
         let now = self.services.clock.now();
         if let Some(query) = self.search.due_search(now) {
-            let request = self.services.deezer.search_tracks(query);
-            let search = self.search.search_sent();
-            self.spawn(async move { Completion::Search(search, request.await) });
+            match self.services.deezer.search_tracks(query) {
+                Ok(request) => {
+                    let search = self.search.search_sent();
+                    self.spawn(async move { Completion::Search(search, request.await) });
+                }
+                Err(limited) => self.search.search_postponed(now + limited.retry_after),
+            }
         }
     }
 

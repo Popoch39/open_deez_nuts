@@ -55,7 +55,7 @@ impl Harness {
             .expect("application runtime");
         let app = App::new(Services {
             clock: clock.clone(),
-            deezer: Deezer::new(deezer.endpoints()),
+            deezer: Deezer::new(deezer.endpoints(), clock.clone()),
             player: Player::new(Box::new(audio.clone())),
             runtime: runtime.handle().clone(),
         });
