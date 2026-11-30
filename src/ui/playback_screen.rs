@@ -122,6 +122,19 @@ pub fn render(
     }
 }
 
+/// `text` on the bottom border, for a notice about something the player
+/// did on its own.
+pub fn render_notice(frame: &mut Frame, area: Rect, text: &str) {
+    let Some(row) = area.bottom().checked_sub(1) else {
+        return;
+    };
+    let line = Rect::new(area.x + 2, row, area.width.saturating_sub(4), 1).intersection(area);
+    frame.render_widget(
+        Span::styled(format!(" {} {text} ", icons::WARNING), theme::base()),
+        line,
+    );
+}
+
 /// ` 󰕾 80% `, with what went wrong when it could not be remembered.
 fn volume_line(volume: Volume, problem: Option<&str>) -> Line<'static> {
     let mut spans = vec![Span::styled(

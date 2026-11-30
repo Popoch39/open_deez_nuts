@@ -55,6 +55,10 @@ pub struct Track {
     pub artist: String,
     pub album: String,
     pub duration: Duration,
+    /// False when Deezer is known not to serve this Track (removed, or
+    /// blocked in the Listener's country). True does not promise that it
+    /// will play.
+    pub playable: bool,
 }
 
 #[derive(Debug)]

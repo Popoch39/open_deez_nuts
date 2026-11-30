@@ -73,6 +73,8 @@ struct TrackRecord {
     title: String,
     /// In seconds.
     duration: u64,
+    /// Whether Deezer can serve the Track to this Listener.
+    readable: Option<bool>,
     artist: ArtistRecord,
     album: AlbumRecord,
 }
@@ -95,6 +97,7 @@ impl TrackRecord {
             artist: self.artist.name,
             album: self.album.title,
             duration: Duration::from_secs(self.duration),
+            playable: self.readable.unwrap_or(true),
         }
     }
 }

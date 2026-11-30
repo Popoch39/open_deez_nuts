@@ -405,6 +405,7 @@ impl TrackData {
             artist,
             album,
             duration: Duration::from_secs(duration.parse().map_err(|_| changed())?),
+            playable: true,
         })
     }
 }

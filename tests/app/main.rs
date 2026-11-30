@@ -19,4 +19,5 @@ mod search;
 mod seek_and_volume;
 mod sign_in;
 mod sign_out;
+mod unplayable;
 mod visualizer;
