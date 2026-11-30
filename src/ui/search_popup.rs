@@ -258,10 +258,10 @@ impl SearchPopup {
     }
 }
 
-const CARD_HEIGHT: u16 = 2;
+pub(super) const CARD_HEIGHT: u16 = 2;
 
 /// Two lines: the name in bold, then the Artist, Album and duration dimmed.
-fn track_card(track: &Track, selected: bool) -> [Line<'_>; 2] {
+pub(super) fn track_card(track: &Track, selected: bool) -> [Line<'_>; 2] {
     let (margin, name_style) = if selected {
         (
             Span::styled(SELECTED_MARGIN, theme::title(theme::DEFAULT_ACCENT)),
@@ -285,7 +285,7 @@ fn track_card(track: &Track, selected: bool) -> [Line<'_>; 2] {
     ]
 }
 
-const CARD_MARGIN: &str = "  ";
+pub(super) const CARD_MARGIN: &str = "  ";
 const SELECTED_MARGIN: &str = "▌ ";
 
 /// Name and details widths of the placeholder cards, uneven so that they

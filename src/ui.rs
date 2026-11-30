@@ -5,6 +5,7 @@ mod app;
 mod footer;
 mod icons;
 mod playback_screen;
+mod queue_popup;
 mod search_popup;
 mod sign_in_screen;
 mod theme;
