@@ -4,6 +4,7 @@
 
 mod support;
 
+mod arl_expiry;
 mod harness;
 mod mix;
 mod playback_screen;
