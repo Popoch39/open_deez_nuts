@@ -2,9 +2,10 @@ use std::time::Duration;
 
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
-use crate::playing::{MEDIA_FILE, TRACK_ID, play_first_result, serve_track};
+use crate::playing::{MEDIA_FILE, TRACK_ID, play_first_result, serve_media, serve_track};
 use crate::support::{
-    CHANNELS, Harness, Launch, SAMPLE_RATE, SyntheticMedia, TempDir, Upstream, synthetic_media,
+    CHANNELS, Harness, Launch, SAMPLE_RATE, SyntheticMedia, TempDir, Upstream, read_fixture,
+    synthetic_media, synthetic_mp3,
 };
 
 const TRACK_SECONDS: usize = 20;
@@ -306,4 +307,29 @@ fn the_footer_offers_seeking_and_the_volume() {
     let playing = footer(&harness);
     assert!(playing.contains("←→ Seek"), "{playing}");
     assert!(playing.contains("+/- Volume"), "{playing}");
+}
+
+#[test]
+fn seeking_works_in_mp3_too() {
+    let mut harness = Harness::launch();
+    serve_media(
+        &harness,
+        &String::from_utf8(read_fixture("media/get_url_mp3_320_derived.json"))
+            .expect("UTF-8 fixture"),
+        synthetic_mp3(TRACK_ID, TRACK_SECONDS),
+    );
+    play_first_result(&mut harness);
+
+    press_times(&mut harness, KeyCode::Right, 2);
+    harness.advance(Duration::from_secs(1));
+
+    let screen = harness.screen();
+    assert!(screen.contains("0:11"), "{screen}");
+    assert!(screen.contains("Playing"), "{screen}");
+    assert!(!harness.audio().samples().is_empty());
+
+    press_times(&mut harness, KeyCode::Right, 2);
+
+    let screen = harness.screen();
+    assert!(screen.contains("Nothing is playing"), "{screen}");
 }
