@@ -5,6 +5,7 @@
 mod support;
 
 mod harness;
+mod mix;
 mod playback_screen;
 mod playing;
 mod quitting;

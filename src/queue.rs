@@ -1,0 +1,75 @@
+//! The Queue: the Tracks scheduled to play after the current one, and
+//! where they come from.
+
+use std::collections::{HashSet, VecDeque};
+
+use crate::deezer::Track;
+
+/// Fewer upcoming Tracks than this left in a Mix and it is extended, so
+/// that it never runs dry.
+const MIX_LOW_WATER: usize = 10;
+
+/// Where the Tracks of a Queue come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// One Track, started on its own: nothing follows it.
+    Track(Track),
+    /// A Mix seeded by `seed`.
+    Mix { seed: Track },
+}
+
+#[derive(Debug, Clone)]
+pub struct Queue {
+    source: Source,
+    upcoming: VecDeque<Track>,
+    /// Every Track that has been in this Queue, so that extending a Mix
+    /// does not bring back what was already heard or is still to come.
+    seen: HashSet<u64>,
+}
+
+impl Queue {
+    /// `track` alone, as when it is started from the search results.
+    pub fn single(track: Track) -> Self {
+        Self {
+            seen: HashSet::from([track.id]),
+            source: Source::Track(track),
+            upcoming: VecDeque::new(),
+        }
+    }
+
+    pub fn source(&self) -> &Source {
+        &self.source
+    }
+
+    /// The Track that plays after the current one.
+    pub fn next(&self) -> Option<&Track> {
+        self.upcoming.front()
+    }
+
+    /// Takes the next Track out, as it starts playing.
+    pub fn advance(&mut self) -> Option<Track> {
+        self.upcoming.pop_front()
+    }
+
+    /// Whether a Mix should be fetched now: a Mix running low is extended,
+    /// and any other Queue that has run out is replaced by one.
+    pub fn wants_mix(&self) -> bool {
+        match self.source {
+            Source::Mix { .. } => self.upcoming.len() < MIX_LOW_WATER,
+            Source::Track(_) => self.upcoming.is_empty(),
+        }
+    }
+
+    /// Adds the Tracks of a Mix seeded by `seed`: to the end of a Mix, or
+    /// in place of a Queue that has run out.
+    pub fn add_mix(&mut self, seed: Track, tracks: Vec<Track>) {
+        if !matches!(self.source, Source::Mix { .. }) {
+            self.source = Source::Mix { seed };
+        }
+        for track in tracks {
+            if self.seen.insert(track.id) {
+                self.upcoming.push_back(track);
+            }
+        }
+    }
+}

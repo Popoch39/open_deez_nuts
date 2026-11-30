@@ -252,6 +252,18 @@ impl Deezer {
         })
     }
 
+    /// The Tracks of a Mix seeded by Track `seed_id`. Fails as a load
+    /// does: Deezer unreachable, refusing, or answering in an unknown way.
+    pub fn mix(
+        &self,
+        session: &Session,
+        seed_id: u64,
+    ) -> Result<impl Future<Output = Result<Vec<Track>, LoadError>> + Send + 'static, RateLimited>
+    {
+        self.take_request_slots(1)?;
+        Ok(self.private_api.mix(session, seed_id))
+    }
+
     /// Takes `requests` slots at once, or none.
     fn take_request_slots(&self, requests: usize) -> Result<(), RateLimited> {
         self.rate_limiter

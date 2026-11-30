@@ -8,16 +8,16 @@ use crate::support::{
 };
 
 /// The first Track of `search_track.json`.
-const TRACK_ID: u64 = 3135556;
-const TRACK_SECONDS: usize = 5;
+pub(crate) const TRACK_ID: u64 = 3135556;
+pub(crate) const TRACK_SECONDS: usize = 5;
 
-const LIST_DATA_CALL: &str =
+pub(crate) const LIST_DATA_CALL: &str =
     "/ajax/gw-light.php?method=song.getListData&input=3&api_version=1.0&api_token=FAKE_API_TOKEN";
-const MEDIA_URL_CALL: &str = "/v1/get_url";
+pub(crate) const MEDIA_URL_CALL: &str = "/v1/get_url";
 /// Where the recorded media URL points, on the CDN.
 const MEDIA_FILE: &str = "/media/1/FAKE_PATH?FAKE_QUERY";
 /// The host of the recorded media URL.
-const RECORDED_CDN: &str = "https://cdnt-proxy.dzcdn.net";
+pub(crate) const RECORDED_CDN: &str = "https://cdnt-proxy.dzcdn.net";
 
 const SEARCH_TITLE: &str = "\u{f002} Search";
 /// What the elapsed part of the progress bar is drawn with.
@@ -54,16 +54,16 @@ fn serve_track_with(harness: &Harness, media_urls: &str) -> SyntheticMedia {
     media
 }
 
-fn recorded_media_urls() -> String {
+pub(crate) fn recorded_media_urls() -> String {
     String::from_utf8(read_fixture("media/get_url.json")).expect("UTF-8 fixture")
 }
 
-fn serve_track(harness: &Harness) -> SyntheticMedia {
+pub(crate) fn serve_track(harness: &Harness) -> SyntheticMedia {
     serve_track_with(harness, &recorded_media_urls())
 }
 
 /// Searches, then presses Enter on the first result.
-fn play_first_result(harness: &mut Harness) {
+pub(crate) fn play_first_result(harness: &mut Harness) {
     for character in "daft punk".chars() {
         harness.press(KeyCode::Char(character));
     }

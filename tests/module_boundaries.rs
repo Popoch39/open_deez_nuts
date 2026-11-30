@@ -47,3 +47,8 @@ fn the_deezer_layer_does_not_depend_on_the_ui() {
 fn the_player_does_not_depend_on_the_ui() {
     assert_independent_of_the_ui("player");
 }
+
+#[test]
+fn the_queue_does_not_depend_on_the_ui() {
+    assert_independent_of_the_ui("queue");
+}
