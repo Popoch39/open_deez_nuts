@@ -15,7 +15,7 @@ const RECORDED_MIX: &str = "private_api/song_get_search_track_mix.json";
 
 /// The recorded Mix seeded by [`TRACK_ID`]: the seed itself, then these two.
 pub(crate) const AERODYNAMIC: u64 = 3135554;
-const AROUND_THE_WORLD: u64 = 3167843;
+pub(crate) const AROUND_THE_WORLD: u64 = 3167843;
 /// Tracks of a later answer to the Mix call, derived from the recorded one.
 const DIGITAL_LOVE: u64 = 3135560;
 const SOMETHING_ABOUT_US: u64 = 3135561;
@@ -23,11 +23,11 @@ const SOMETHING_ABOUT_US: u64 = 3135561;
 /// Long enough for a test to skip through Mix Tracks before they end.
 const MIX_TRACK_SECONDS: usize = 30;
 /// Long enough for every request held back by the rate limit to be sent.
-const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(10);
+pub(crate) const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(10);
 
 /// Serves the media of Track `track_id` under a track token and a CDN path
 /// of its own, so that each Track decodes to its own samples.
-fn serve_media_of(harness: &Harness, track_id: u64) -> SyntheticMedia {
+pub(crate) fn serve_media_of(harness: &Harness, track_id: u64) -> SyntheticMedia {
     let deezer = harness.deezer();
     let track_token = format!("FAKE_TRACK_TOKEN_{track_id}");
     let list_data = String::from_utf8(read_fixture("private_api/song_get_list_data.json"))
@@ -116,7 +116,7 @@ fn downloads_of(harness: &Harness, track_id: u64) -> usize {
 }
 
 /// The line under the progress bar that names the next Track.
-fn next_line(harness: &Harness) -> String {
+pub(crate) fn next_line(harness: &Harness) -> String {
     harness
         .screen()
         .lines()
@@ -125,7 +125,7 @@ fn next_line(harness: &Harness) -> String {
         .to_owned()
 }
 
-fn starts_with_samples_of(heard: &[f32], media: &SyntheticMedia) -> bool {
+pub(crate) fn starts_with_samples_of(heard: &[f32], media: &SyntheticMedia) -> bool {
     !heard.is_empty() && heard[..] == media.samples[..heard.len()]
 }
 
