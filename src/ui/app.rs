@@ -7,7 +7,7 @@ use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
-use super::search_popup::{SearchId, SearchPopup};
+use super::search_popup::{KeyOutcome, SearchId, SearchPopup};
 use super::{footer, playback_screen, theme};
 use crate::clock::Clock;
 use crate::deezer::{self, Deezer, Track};
@@ -66,9 +66,14 @@ impl App {
         // it must quit from anywhere, even while typing a search.
         if key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL {
             self.quit();
-        } else if self.search.is_open() {
-            self.search.handle_key(key, self.services.clock.now());
-        } else if key.modifiers.is_empty() {
+            return;
+        }
+        if self.search.is_open()
+            && self.search.handle_key(key, self.services.clock.now()) == KeyOutcome::Handled
+        {
+            return;
+        }
+        if key.modifiers.is_empty() {
             match key.code {
                 KeyCode::Char('q') => self.quit(),
                 KeyCode::Char('/') => self.search.open(),

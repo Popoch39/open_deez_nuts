@@ -10,6 +10,9 @@ const TOKYO_NIGHT_COMMENT: Color = Color::Rgb(0x56, 0x5f, 0x89);
 /// What skeleton placeholders are drawn with.
 const SKELETON: &str = "▒▒▒▒";
 
+/// The marker in front of the selected card.
+const SELECTION: &str = "▌";
+
 /// Long enough for any search pause to be over.
 const PAUSE: Duration = Duration::from_secs(1);
 
@@ -50,6 +53,17 @@ fn position_of(harness: &Harness, text: &str) -> (u16, u16) {
             })
         })
         .unwrap_or_else(|| panic!("{text:?} is not on screen:\n{}", harness.screen()))
+}
+
+/// The name on the selected card.
+fn selected_track(harness: &Harness) -> String {
+    let screen = harness.screen();
+    let line = screen
+        .lines()
+        .find(|line| line.contains(SELECTION))
+        .unwrap_or_else(|| panic!("no card is selected:\n{screen}"));
+    let card = line.split(SELECTION).nth(1).unwrap_or_default();
+    card.split('│').next().unwrap_or_default().trim().to_owned()
 }
 
 fn search_targets(harness: &Harness) -> Vec<String> {
@@ -182,6 +196,57 @@ fn a_search_that_matches_nothing_says_so() {
 
     let screen = harness.screen();
     assert!(screen.contains("No Tracks match “zzzz”"), "{screen}");
+}
+
+#[test]
+fn while_the_field_has_focus_every_printable_key_is_text() {
+    let mut harness = Harness::launch();
+
+    type_text(&mut harness, "jkq/ ");
+
+    let screen = harness.screen();
+    assert!(screen.contains("jkq/"), "{screen}");
+    assert!(!harness.has_quit());
+}
+
+#[test]
+fn while_the_field_has_focus_the_arrow_keys_move_through_the_results() {
+    let mut harness = launch_with_search_fixtures();
+    type_text(&mut harness, "daft");
+    harness.advance(PAUSE);
+    assert_eq!(selected_track(&harness), "Around the World");
+
+    harness.press(KeyCode::Down);
+    harness.press(KeyCode::Down);
+    assert_eq!(selected_track(&harness), "Get Lucky");
+    harness.press(KeyCode::Down);
+    assert_eq!(selected_track(&harness), "Get Lucky");
+
+    harness.press(KeyCode::Up);
+    assert_eq!(selected_track(&harness), "Harder, Better, Faster, Stronger");
+    assert!(harness.screen().contains("daft"));
+}
+
+#[test]
+fn outside_the_field_arrow_keys_and_vim_keys_both_navigate() {
+    let mut harness = launch_with_search_fixtures();
+    type_text(&mut harness, "daft");
+    harness.advance(PAUSE);
+
+    harness.press(KeyCode::Tab);
+    harness.press(KeyCode::Char('j'));
+    assert_eq!(selected_track(&harness), "Harder, Better, Faster, Stronger");
+    harness.press(KeyCode::Down);
+    assert_eq!(selected_track(&harness), "Get Lucky");
+    harness.press(KeyCode::Char('k'));
+    assert_eq!(selected_track(&harness), "Harder, Better, Faster, Stronger");
+    harness.press(KeyCode::Up);
+    assert_eq!(selected_track(&harness), "Around the World");
+    assert!(!harness.screen().contains("daftjk"));
+
+    harness.press(KeyCode::Tab);
+    type_text(&mut harness, " punk");
+    assert!(harness.screen().contains("daft punk"));
 }
 
 #[test]

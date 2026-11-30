@@ -22,6 +22,7 @@ pub struct SearchId(u64);
 
 pub struct SearchPopup {
     open: bool,
+    focus: Focus,
     query: String,
     /// When the pending query is due to be sent, if one is pending.
     send_at: Option<Instant>,
@@ -31,6 +32,23 @@ pub struct SearchPopup {
     /// The query the shown results answer.
     searched: String,
     results: Results,
+    /// Index of the selected Track in the loaded results.
+    selected: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Focus {
+    /// Every printable key is text; only the arrows move the selection.
+    Field,
+    /// Arrows and vim keys navigate, and single letters are commands.
+    Results,
+}
+
+/// Whether the popup used a key, or left it to the rest of the application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyOutcome {
+    Handled,
+    Ignored,
 }
 
 enum Results {
@@ -46,11 +64,13 @@ impl SearchPopup {
     pub fn new() -> Self {
         Self {
             open: true,
+            focus: Focus::Field,
             query: String::new(),
             send_at: None,
             latest: SearchId(0),
             searched: String::new(),
             results: Results::Idle,
+            selected: 0,
         }
     }
 
@@ -60,21 +80,40 @@ impl SearchPopup {
 
     pub fn open(&mut self) {
         self.open = true;
+        self.focus = Focus::Field;
     }
 
-    pub fn handle_key(&mut self, key: KeyEvent, now: Instant) {
-        match key.code {
-            KeyCode::Esc => self.open = false,
-            KeyCode::Char(character) => {
+    pub fn handle_key(&mut self, key: KeyEvent, now: Instant) -> KeyOutcome {
+        match (self.focus, key.code) {
+            (_, KeyCode::Esc) => self.open = false,
+            (Focus::Field, KeyCode::Tab) => self.focus = Focus::Results,
+            (Focus::Results, KeyCode::Tab | KeyCode::Char('/')) => self.focus = Focus::Field,
+            (_, KeyCode::Down) | (Focus::Results, KeyCode::Char('j')) => self.select_next(),
+            (_, KeyCode::Up) | (Focus::Results, KeyCode::Char('k')) => self.select_previous(),
+            (Focus::Field, KeyCode::Char(character)) => {
                 self.query.push(character);
                 self.query_changed(now);
             }
-            KeyCode::Backspace => {
+            (Focus::Field, KeyCode::Backspace) => {
                 self.query.pop();
                 self.query_changed(now);
             }
-            _ => {}
+            (Focus::Field, _) => {}
+            (Focus::Results, _) => return KeyOutcome::Ignored,
         }
+        KeyOutcome::Handled
+    }
+
+    fn select_next(&mut self) {
+        if let Results::Loaded(tracks) = &self.results
+            && self.selected + 1 < tracks.len()
+        {
+            self.selected += 1;
+        }
+    }
+
+    fn select_previous(&mut self) {
+        self.selected = self.selected.saturating_sub(1);
     }
 
     fn query_changed(&mut self, now: Instant) {
@@ -107,6 +146,7 @@ impl SearchPopup {
         if search != self.latest {
             return;
         }
+        self.selected = 0;
         self.results = match result {
             Ok(tracks) => Results::Loaded(tracks),
             Err(error) => Results::Failed(error.to_string()),
@@ -171,15 +211,38 @@ impl SearchPopup {
                 format!("{CARD_MARGIN}No Tracks match “{}”", self.searched),
                 theme::dimmed(),
             )],
-            Results::Loaded(tracks) => tracks.iter().flat_map(track_card).collect(),
-            Results::Failed(message) => vec![Line::styled(message.as_str(), theme::dimmed())],
+            Results::Loaded(tracks) => {
+                let visible_cards = usize::from(area.height / CARD_HEIGHT).max(1);
+                let first = self.selected.saturating_sub(visible_cards - 1);
+                tracks
+                    .iter()
+                    .enumerate()
+                    .skip(first)
+                    .take(visible_cards)
+                    .flat_map(|(index, track)| track_card(track, index == self.selected))
+                    .collect()
+            }
+            Results::Failed(message) => vec![Line::styled(
+                format!("{CARD_MARGIN}{message}"),
+                theme::dimmed(),
+            )],
         };
         frame.render_widget(Paragraph::new(lines), area);
     }
 }
 
+const CARD_HEIGHT: u16 = 2;
+
 /// Two lines: the name in bold, then the Artist, Album and duration dimmed.
-fn track_card(track: &Track) -> [Line<'_>; 2] {
+fn track_card(track: &Track, selected: bool) -> [Line<'_>; 2] {
+    let (margin, name_style) = if selected {
+        (
+            Span::styled(SELECTED_MARGIN, theme::title(theme::DEFAULT_ACCENT)),
+            theme::title(theme::DEFAULT_ACCENT),
+        )
+    } else {
+        (Span::raw(CARD_MARGIN), theme::bold())
+    };
     let details = format!(
         "{} · {} · {}",
         track.artist,
@@ -188,17 +251,15 @@ fn track_card(track: &Track) -> [Line<'_>; 2] {
     );
     [
         Line::from(vec![
-            Span::raw(CARD_MARGIN),
-            Span::styled(track.title.as_str(), theme::bold()),
+            margin.clone(),
+            Span::styled(track.title.as_str(), name_style),
         ]),
-        Line::from(vec![
-            Span::raw(CARD_MARGIN),
-            Span::styled(details, theme::dimmed()),
-        ]),
+        Line::from(vec![margin, Span::styled(details, theme::dimmed())]),
     ]
 }
 
 const CARD_MARGIN: &str = "  ";
+const SELECTED_MARGIN: &str = "▌ ";
 
 /// Name and details widths of the placeholder cards, uneven so that they
 /// read as text to come rather than as a bar.
