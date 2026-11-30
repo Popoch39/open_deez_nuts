@@ -18,6 +18,10 @@ pub fn dimmed() -> Style {
     Style::new().fg(COMMENT)
 }
 
+pub fn bold() -> Style {
+    Style::new().add_modifier(Modifier::BOLD)
+}
+
 pub fn border() -> Style {
     Style::new().fg(BORDER)
 }

@@ -28,6 +28,8 @@ pub struct SearchPopup {
     /// The search whose response may be shown; responses to any other are
     /// stale.
     latest: SearchId,
+    /// The query the shown results answer.
+    searched: String,
     results: Results,
 }
 
@@ -47,6 +49,7 @@ impl SearchPopup {
             query: String::new(),
             send_at: None,
             latest: SearchId(0),
+            searched: String::new(),
             results: Results::Idle,
         }
     }
@@ -94,6 +97,7 @@ impl SearchPopup {
     /// Records that the due search was sent.
     pub fn search_sent(&mut self) -> SearchId {
         self.send_at = None;
+        self.searched = self.query.trim().to_owned();
         self.latest = self.next_id();
         self.results = Results::Loading;
         self.latest
@@ -158,13 +162,58 @@ impl SearchPopup {
 
     fn render_results(&self, frame: &mut Frame, area: Rect) {
         let lines = match &self.results {
-            Results::Idle | Results::Loading => Vec::new(),
-            Results::Loaded(tracks) => tracks
+            Results::Idle => Vec::new(),
+            Results::Loading => SKELETON_WIDTHS
                 .iter()
-                .map(|track| Line::raw(track.title.as_str()))
+                .flat_map(|&(name, details)| skeleton_card(name, details))
                 .collect(),
+            Results::Loaded(tracks) if tracks.is_empty() => vec![Line::styled(
+                format!("{CARD_MARGIN}No Tracks match “{}”", self.searched),
+                theme::dimmed(),
+            )],
+            Results::Loaded(tracks) => tracks.iter().flat_map(track_card).collect(),
             Results::Failed(message) => vec![Line::styled(message.as_str(), theme::dimmed())],
         };
         frame.render_widget(Paragraph::new(lines), area);
     }
+}
+
+/// Two lines: the name in bold, then the Artist, Album and duration dimmed.
+fn track_card(track: &Track) -> [Line<'_>; 2] {
+    let details = format!(
+        "{} · {} · {}",
+        track.artist,
+        track.album,
+        format_duration(track.duration)
+    );
+    [
+        Line::from(vec![
+            Span::raw(CARD_MARGIN),
+            Span::styled(track.title.as_str(), theme::bold()),
+        ]),
+        Line::from(vec![
+            Span::raw(CARD_MARGIN),
+            Span::styled(details, theme::dimmed()),
+        ]),
+    ]
+}
+
+const CARD_MARGIN: &str = "  ";
+
+/// Name and details widths of the placeholder cards, uneven so that they
+/// read as text to come rather than as a bar.
+const SKELETON_WIDTHS: [(usize, usize); 4] = [(24, 36), (18, 30), (28, 34), (16, 26)];
+
+fn skeleton_card(name_width: usize, details_width: usize) -> [Line<'static>; 2] {
+    [name_width, details_width].map(|width| {
+        Line::from(vec![
+            Span::raw(CARD_MARGIN),
+            Span::styled("▒".repeat(width), theme::border()),
+        ])
+    })
+}
+
+fn format_duration(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
