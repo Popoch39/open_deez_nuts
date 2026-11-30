@@ -314,19 +314,18 @@ fn searches_beyond_the_rate_limit_wait_for_their_turn() {
     harness.advance(Duration::from_secs(10));
     let typing_pause = Duration::from_millis(400);
 
-    // Each search asks for Tracks and for Albums: 2 requests.
-    for _ in 0..6 {
+    for _ in 0..11 {
         harness.press(KeyCode::Char('a'));
         harness.advance(typing_pause);
     }
-    assert_eq!(search_targets(&harness).len(), 5);
+    assert_eq!(search_targets(&harness).len(), 10);
     let screen = harness.screen();
     assert!(screen.contains(SKELETON), "{screen}");
 
-    harness.advance(Duration::from_secs(8));
+    harness.advance(Duration::from_secs(6));
     let targets = search_targets(&harness);
-    assert_eq!(targets.len(), 6);
-    assert_eq!(targets[5], format!("/search/track?q={}", "a".repeat(6)));
+    assert_eq!(targets.len(), 11);
+    assert_eq!(targets[10], format!("/search/track?q={}", "a".repeat(11)));
 }
 
 #[test]

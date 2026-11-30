@@ -14,7 +14,7 @@ use crate::support::{
 };
 
 /// The gateway call that reports a Listen, as the Deezer layer sends it.
-const LISTEN_CALL: &str =
+pub(crate) const LISTEN_CALL: &str =
     "/ajax/gw-light.php?method=log.listen&input=3&api_version=1.0&api_token=FAKE_API_TOKEN";
 /// The Listen the web player sent in the prototype, with Deezer's answer.
 const RECORDED_LISTEN: &str = "private_api/listen_report.json";

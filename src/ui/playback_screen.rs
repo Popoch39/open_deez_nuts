@@ -32,6 +32,7 @@ const MARGIN: u16 = 4;
 const DETAILS_HEIGHT: u16 = 11;
 
 /// `next`: the Track that plays after the current one, if one is known.
+/// `offline`: Deezer could not be reached the last time it was asked.
 pub fn render(
     frame: &mut Frame,
     area: Rect,
@@ -39,9 +40,10 @@ pub fn render(
     next: Option<&Track>,
     volume: Volume,
     volume_problem: Option<&str>,
+    offline: bool,
 ) {
     let accent = theme::DEFAULT_ACCENT;
-    let block = Block::bordered()
+    let mut block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(theme::border())
         .title(Span::styled(
@@ -49,6 +51,15 @@ pub fn render(
             theme::title(accent),
         ))
         .title_bottom(volume_line(volume, volume_problem));
+    if offline {
+        block = block.title(
+            Line::styled(
+                format!(" {} Offline ", icons::OFFLINE),
+                theme::title(theme::RED),
+            )
+            .right_aligned(),
+        );
+    }
     let inner = block.inner(area);
     frame.render_widget(block, area);
 

@@ -5,7 +5,7 @@ use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 
-use super::LoadError;
+use super::{Error, LoadError};
 
 /// The only cipher this player can decrypt.
 const CIPHER: &str = "BF_CBC_STRIPE";
@@ -49,7 +49,7 @@ pub struct MediaService {
 impl MediaService {
     pub fn new(base_url: String) -> Self {
         Self {
-            http: reqwest::Client::new(),
+            http: super::http_client(),
             base_url,
         }
     }
@@ -128,13 +128,15 @@ impl MediaService {
     ) -> impl Future<Output = Result<Vec<u8>, LoadError>> + Send + 'static {
         let request = self.http.get(url);
         async move {
-            Ok(request
-                .send()
-                .await?
-                .error_for_status()?
+            let response = request.send().await?.error_for_status()?;
+            // Reading raw bytes decodes nothing, so a failure here is the
+            // connection dropping mid-download, not a response odn does not
+            // understand.
+            let media = response
                 .bytes()
-                .await?
-                .to_vec())
+                .await
+                .map_err(|error| LoadError::Failed(Error::Unreachable(error.to_string())))?;
+            Ok(media.to_vec())
         }
     }
 }

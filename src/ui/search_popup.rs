@@ -10,7 +10,7 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 
 use super::footer::{self, KeyHint};
 use super::{icons, theme};
-use crate::deezer::{self, Album, SearchResults, Track};
+use crate::deezer::{self, Album, Track};
 
 /// How long typing must pause before the query is sent, so that a word
 /// typed quickly costs one request instead of one per letter.
@@ -67,8 +67,20 @@ enum Results {
     Loading,
     Loaded {
         tracks: Vec<Track>,
-        albums: Result<Vec<Album>, String>,
+        albums: Albums,
     },
+    Failed(String),
+    /// Deezer could not be reached; the query waits for the network.
+    Offline,
+}
+
+/// The Albums matching the search, asked for once its Tracks have come, so
+/// that a search that cannot reach Deezer costs a single request.
+enum Albums {
+    /// To be asked for at this time; `None`: right away.
+    Due(Option<Instant>),
+    Sent,
+    Loaded(Vec<Album>),
     Failed(String),
 }
 
@@ -144,18 +156,23 @@ impl SearchPopup {
         };
         match tracks.get(self.selected) {
             Some(track) => Some(Entry::Track(track)),
-            None => albums
-                .as_ref()
-                .ok()?
-                .get(self.selected - tracks.len())
-                .map(Entry::Album),
+            None => match albums {
+                Albums::Loaded(albums) => {
+                    albums.get(self.selected - tracks.len()).map(Entry::Album)
+                }
+                _ => None,
+            },
         }
     }
 
     fn result_count(&self) -> usize {
         match &self.results {
             Results::Loaded { tracks, albums } => {
-                tracks.len() + albums.as_ref().map_or(0, Vec::len)
+                let albums = match albums {
+                    Albums::Loaded(albums) => albums.len(),
+                    _ => 0,
+                };
+                tracks.len() + albums
             }
             _ => 0,
         }
@@ -253,18 +270,70 @@ impl SearchPopup {
         self.results = Results::Loading;
     }
 
-    pub fn receive(&mut self, search: SearchId, result: Result<SearchResults, deezer::Error>) {
+    /// Deezer is unreachable: the pending query, if any, is sent at
+    /// `retry_at` instead, and the results say why they are not coming.
+    pub fn search_offline(&mut self, retry_at: Instant) {
+        self.send_at = Some(retry_at);
+        self.results = Results::Offline;
+    }
+
+    /// Whether `search` is the last one sent, whose response may be shown.
+    pub fn is_latest(&self, search: SearchId) -> bool {
+        search == self.latest
+    }
+
+    pub fn receive(&mut self, search: SearchId, result: Result<Vec<Track>, deezer::Error>) {
         if search != self.latest {
             return;
         }
         self.selected = 0;
         self.results = match result {
-            Ok(SearchResults { tracks, albums }) => Results::Loaded {
+            Ok(tracks) => Results::Loaded {
                 tracks,
-                albums: albums.map_err(|error| error.to_string()),
+                albums: Albums::Due(None),
             },
             Err(error) => Results::Failed(error.to_string()),
         };
+    }
+
+    /// The query whose Albums are to be asked for now, if any.
+    pub fn due_album_search(&self, now: Instant) -> Option<&str> {
+        match &self.results {
+            Results::Loaded {
+                albums: Albums::Due(due),
+                ..
+            } if due.is_none_or(|due| due <= now) => Some(&self.searched),
+            _ => None,
+        }
+    }
+
+    /// Records that the Albums of the shown search were asked for.
+    pub fn album_search_sent(&mut self) -> SearchId {
+        if let Results::Loaded { albums, .. } = &mut self.results {
+            *albums = Albums::Sent;
+        }
+        self.latest
+    }
+
+    /// Records that the Albums of the shown search must wait until `until`.
+    pub fn album_search_postponed(&mut self, until: Instant) {
+        if let Results::Loaded { albums, .. } = &mut self.results {
+            *albums = Albums::Due(Some(until));
+        }
+    }
+
+    pub fn receive_albums(&mut self, search: SearchId, result: Result<Vec<Album>, deezer::Error>) {
+        if search != self.latest {
+            return;
+        }
+        if let Results::Loaded { albums, .. } = &mut self.results
+            && matches!(albums, Albums::Sent)
+        {
+            *albums = match result {
+                Ok(found) => Albums::Loaded(found),
+                Err(error) => Albums::Failed(error.to_string()),
+            };
+        }
     }
 
     /// The opened Album whose Tracks are to be asked for now, if any.
@@ -369,18 +438,22 @@ impl SearchPopup {
                 format!("{CARD_MARGIN}{message}"),
                 theme::dimmed(),
             )],
+            Results::Offline => vec![
+                Line::styled(
+                    format!("{CARD_MARGIN}{} Offline", icons::OFFLINE),
+                    theme::title(theme::RED),
+                ),
+                Line::styled(
+                    format!("{CARD_MARGIN}Results will appear once Deezer is reachable again"),
+                    theme::dimmed(),
+                ),
+            ],
         };
         frame.render_widget(Paragraph::new(lines), area);
     }
 
     /// The Tracks, then the Albums, each under a heading.
-    fn render_loaded(
-        &self,
-        frame: &mut Frame,
-        area: Rect,
-        tracks: &[Track],
-        albums: &Result<Vec<Album>, String>,
-    ) {
+    fn render_loaded(&self, frame: &mut Frame, area: Rect, tracks: &[Track], albums: &Albums) {
         let mut lines = vec![heading("Tracks")];
         let mut selection_end = 0;
         if tracks.is_empty() {
@@ -395,10 +468,14 @@ impl SearchPopup {
         }
         lines.extend([Line::default(), heading("Albums")]);
         match albums {
-            Ok(albums) if albums.is_empty() => {
+            Albums::Due(_) | Albums::Sent => {
+                let (name, details) = SKELETON_WIDTHS[0];
+                lines.extend(skeleton_card(name, details));
+            }
+            Albums::Loaded(albums) if albums.is_empty() => {
                 lines.push(empty_section("Albums", &self.searched));
             }
-            Ok(albums) => {
+            Albums::Loaded(albums) => {
                 for (index, album) in albums.iter().enumerate() {
                     let selected = tracks.len() + index == self.selected;
                     lines.extend(album_card(album, selected));
@@ -407,7 +484,7 @@ impl SearchPopup {
                     }
                 }
             }
-            Err(message) => lines.push(Line::styled(
+            Albums::Failed(message) => lines.push(Line::styled(
                 format!("{CARD_MARGIN}Albums could not be found. {message}"),
                 theme::dimmed(),
             )),

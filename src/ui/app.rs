@@ -18,8 +18,8 @@ use super::{footer, theme};
 use crate::arl_store::ArlStore;
 use crate::clock::Clock;
 use crate::deezer::{
-    self, Arl, ConfiguredKey, Deezer, KeyError, Listen, ListenContext, LoadError, LoadedTrack,
-    Quality, SearchResults, Session, SignInError, Track,
+    self, Album, Arl, ConfiguredKey, Deezer, KeyError, Listen, ListenContext, LoadError,
+    LoadedTrack, Quality, Session, SignInError, Track,
 };
 use crate::player::{PlayError, Player, Volume};
 use crate::queue::Queue;
@@ -45,7 +45,8 @@ pub struct Services {
 /// Work finished in the background, waiting to be applied to the
 /// interface.
 enum Completion {
-    Search(SearchId, Result<SearchResults, deezer::Error>),
+    Search(SearchId, Result<Vec<Track>, deezer::Error>),
+    AlbumSearch(SearchId, Result<Vec<Album>, deezer::Error>),
     AlbumTracks(u64, Result<Vec<Track>, deezer::Error>),
     SignIn(Result<Session, SignInError>),
     Renewal(Result<Session, SignInError>),
@@ -99,6 +100,15 @@ struct Current {
     mix_due: Option<Instant>,
 }
 
+/// A Mix that could not be fetched for lack of network. It is asked for
+/// again even if its seed has ended meanwhile, so that the music resumes
+/// once the network is back.
+struct MixRetry {
+    queue: QueueId,
+    seed: Track,
+    send_at: Instant,
+}
+
 /// A Track played before the current one, with where it was played from
 /// for the Listen of its replay.
 struct Played {
@@ -137,6 +147,23 @@ enum Status {
     Failed(String),
 }
 
+/// Whether Deezer answered the last time it was asked.
+#[derive(Debug, Clone, Copy)]
+enum Connection {
+    Online,
+    /// Requests wait until `retry_at`; each retry that fails doubles
+    /// `delay`, so that a long outage is not hammered with requests.
+    Offline {
+        retry_at: Instant,
+        delay: Duration,
+    },
+}
+
+/// How long the first retry after losing the network waits, and the
+/// longest any retry waits.
+const FIRST_RETRY_DELAY: Duration = Duration::from_secs(2);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
+
 /// How far one key press moves within the Track.
 const SEEK_STEP: Duration = Duration::from_secs(5);
 /// Once the current Track has played this long, "previous" restarts it
@@ -172,12 +199,14 @@ pub struct App {
     /// Where the Listener started the Queue from, for its Listens.
     queue_context: Option<ListenContext>,
     prefetch: Option<Prefetch>,
+    mix_retry: Option<MixRetry>,
     /// The Tracks played before the current one, oldest first, whatever
     /// Queue they came from, for "previous" to step back through.
     played: Vec<Played>,
     last_load: LoadId,
     /// When the ARL was last checked again after Deezer refused the session.
     last_renewal: Option<Instant>,
+    connection: Connection,
     /// Listens waiting to be sent, oldest first.
     pending_listens: VecDeque<Listen>,
     /// Until when the rate limit holds pending Listens back.
@@ -228,9 +257,11 @@ impl App {
             queue_id: QueueId(0),
             queue_context: None,
             prefetch: None,
+            mix_retry: None,
             played: Vec::new(),
             last_load: LoadId(0),
             last_renewal: None,
+            connection: Connection::Online,
             pending_listens: VecDeque::new(),
             listens_postponed_until: None,
             listens_in_flight: 0,
@@ -495,7 +526,10 @@ impl App {
         while let Ok(completion) = self.completions.1.try_recv() {
             self.in_flight_requests -= 1;
             match completion {
-                Completion::Search(search, result) => self.search.receive(search, result),
+                Completion::Search(search, result) => self.search_finished(search, result),
+                Completion::AlbumSearch(search, result) => {
+                    self.album_search_finished(search, result);
+                }
                 Completion::AlbumTracks(album, result) => self.search.receive_album(album, result),
                 Completion::SignIn(verdict) => self.sign_in_finished(verdict),
                 Completion::Renewal(verdict) => self.renewal_finished(verdict),
@@ -513,26 +547,101 @@ impl App {
         self.start_due_renewal(now);
         self.start_due_load(now);
         self.follow_playback(now);
+        self.start_due_mix_retry(now);
         self.start_due_mix(now);
         self.start_due_prefetch(now);
         self.start_due_listens(now);
         if let Some(query) = self.search.due_search(now) {
-            match self.services.deezer.search(query) {
-                Ok(request) => {
-                    let search = self.search.search_sent();
-                    self.spawn(async move { Completion::Search(search, request.await) });
+            if let Some(retry_at) = self.offline_until(now) {
+                self.search.search_offline(retry_at);
+            } else {
+                match self.services.deezer.search_tracks(query) {
+                    Ok(request) => {
+                        let search = self.search.search_sent();
+                        self.spawn(async move { Completion::Search(search, request.await) });
+                    }
+                    Err(limited) => self.search.search_postponed(now + limited.retry_after),
                 }
-                Err(limited) => self.search.search_postponed(now + limited.retry_after),
+            }
+        }
+        if let Some(query) = self.search.due_album_search(now) {
+            if let Some(retry_at) = self.offline_until(now) {
+                self.search.album_search_postponed(retry_at);
+            } else {
+                match self.services.deezer.search_albums(query) {
+                    Ok(request) => {
+                        let search = self.search.album_search_sent();
+                        self.spawn(async move { Completion::AlbumSearch(search, request.await) });
+                    }
+                    Err(limited) => self
+                        .search
+                        .album_search_postponed(now + limited.retry_after),
+                }
             }
         }
         if let Some(album) = self.search.due_album(now) {
-            match self.services.deezer.album_tracks(album) {
-                Ok(request) => {
-                    self.search.album_sent();
-                    self.spawn(async move { Completion::AlbumTracks(album, request.await) });
+            if let Some(retry_at) = self.offline_until(now) {
+                self.search.album_postponed(retry_at);
+            } else {
+                match self.services.deezer.album_tracks(album) {
+                    Ok(request) => {
+                        self.search.album_sent();
+                        self.spawn(async move { Completion::AlbumTracks(album, request.await) });
+                    }
+                    Err(limited) => self.search.album_postponed(now + limited.retry_after),
                 }
-                Err(limited) => self.search.album_postponed(now + limited.retry_after),
             }
+        }
+    }
+
+    fn album_search_finished(
+        &mut self,
+        search: SearchId,
+        result: Result<Vec<Album>, deezer::Error>,
+    ) {
+        if let Err(deezer::Error::Unreachable(_)) = result {
+            let retry_at = self.network_lost(self.services.clock.now());
+            if self.search.is_latest(search) {
+                self.search.album_search_postponed(retry_at);
+            }
+        } else {
+            self.connection = Connection::Online;
+            self.search.receive_albums(search, result);
+        }
+    }
+
+    fn search_finished(&mut self, search: SearchId, result: Result<Vec<Track>, deezer::Error>) {
+        if let Err(deezer::Error::Unreachable(_)) = result {
+            let retry_at = self.network_lost(self.services.clock.now());
+            if self.search.is_latest(search) {
+                self.search.search_offline(retry_at);
+            }
+        } else {
+            self.connection = Connection::Online;
+            self.search.receive(search, result);
+        }
+    }
+
+    /// Records that Deezer could not be reached, and returns when to try
+    /// again. The requests that fail together share one retry.
+    fn network_lost(&mut self, now: Instant) -> Instant {
+        let (retry_at, delay) = match self.connection {
+            Connection::Offline { retry_at, delay } if retry_at > now => (retry_at, delay),
+            Connection::Offline { delay, .. } => {
+                let delay = (delay * 2).min(MAX_RETRY_DELAY);
+                (now + delay, delay)
+            }
+            Connection::Online => (now + FIRST_RETRY_DELAY, FIRST_RETRY_DELAY),
+        };
+        self.connection = Connection::Offline { retry_at, delay };
+        retry_at
+    }
+
+    /// When requests may be sent again, if they must wait for a retry.
+    fn offline_until(&self, now: Instant) -> Option<Instant> {
+        match self.connection {
+            Connection::Offline { retry_at, .. } if retry_at > now => Some(retry_at),
+            _ => None,
         }
     }
 
@@ -555,6 +664,9 @@ impl App {
     /// Deezer refused the session: checks the ARL again before anything
     /// else is sent.
     fn session_expired(&mut self, now: Instant) {
+        // Deezer answered, so it is reachable: an expired session is never
+        // taken for a lost network.
+        self.connection = Connection::Online;
         let Account::SignedIn(session) = &self.account else {
             return;
         };
@@ -585,6 +697,15 @@ impl App {
     }
 
     fn renewal_finished(&mut self, verdict: Result<Session, SignInError>) {
+        if !matches!(self.account, Account::Renewing { .. }) {
+            return;
+        }
+        let now = self.services.clock.now();
+        if let Err(SignInError::Failed(deezer::Error::Unreachable(_))) = verdict {
+            self.network_lost(now);
+        } else {
+            self.connection = Connection::Online;
+        }
         let Account::Renewing { send_at, .. } = &mut self.account else {
             return;
         };
@@ -599,13 +720,14 @@ impl App {
             // Not being able to check the ARL says nothing about it: it is
             // checked again later, and the Listener is not signed out.
             Err(SignInError::Failed(_)) => {
-                *send_at = Some(self.services.clock.now() + RENEWAL_INTERVAL);
+                *send_at = Some(now + RENEWAL_INTERVAL);
                 return;
             }
         };
     }
 
     fn start_due_load(&mut self, now: Instant) {
+        let offline_until = self.offline_until(now);
         let Account::SignedIn(session) = &self.account else {
             return;
         };
@@ -618,6 +740,10 @@ impl App {
             return;
         };
         if !send_at.is_some_and(|due| due <= now) {
+            return;
+        }
+        if let Some(retry_at) = offline_until {
+            *send_at = Some(retry_at);
             return;
         }
         let load = *load;
@@ -640,10 +766,22 @@ impl App {
             self.session_expired(now);
             return;
         }
-        if let Some(prefetch) = &mut self.prefetch
-            && matches!(prefetch.media, Prefetched::Loading { load: loading, .. } if loading == load)
-        {
-            prefetch.media = Prefetched::Loaded(loaded);
+        let is_prefetch = self.prefetch.as_ref().is_some_and(|prefetch| {
+            matches!(prefetch.media, Prefetched::Loading { load: loading, .. } if loading == load)
+        });
+        if is_prefetch {
+            let media = if let Err(LoadError::Failed(deezer::Error::Unreachable(_))) = loaded {
+                Prefetched::Loading {
+                    load,
+                    send_at: Some(self.network_lost(now)),
+                }
+            } else {
+                self.connection = Connection::Online;
+                Prefetched::Loaded(loaded)
+            };
+            if let Some(prefetch) = &mut self.prefetch {
+                prefetch.media = media;
+            }
             return;
         }
         let is_current = self.current.as_ref().is_some_and(|current| {
@@ -652,7 +790,19 @@ impl App {
         if !is_current {
             return;
         }
-        let (status, listening) = self.play(loaded, now);
+        let (status, listening) =
+            if let Err(LoadError::Failed(deezer::Error::Unreachable(_))) = loaded {
+                // The Track stays the one to play, and is loaded again once
+                // the network is back.
+                let status = Status::Loading {
+                    load,
+                    send_at: Some(self.network_lost(now)),
+                };
+                (status, None)
+            } else {
+                self.connection = Connection::Online;
+                self.play(loaded, now)
+            };
         if let Some(current) = &mut self.current {
             current.status = status;
             current.listening = listening;
@@ -713,9 +863,13 @@ impl App {
 
     /// Asks for a Mix seeded by the Track playing, once the Queue wants one.
     fn start_due_mix(&mut self, now: Instant) {
+        let offline_until = self.offline_until(now);
         let Account::SignedIn(session) = &self.account else {
             return;
         };
+        if self.mix_retry.is_some() {
+            return;
+        }
         let (Some(current), Some(queue)) = (&mut self.current, &self.queue) else {
             return;
         };
@@ -723,6 +877,10 @@ impl App {
             || !current.mix_due.is_some_and(|due| due <= now)
             || !queue.wants_mix()
         {
+            return;
+        }
+        if let Some(retry_at) = offline_until {
+            current.mix_due = Some(retry_at);
             return;
         }
         match self.services.deezer.mix(session, current.track.id) {
@@ -742,6 +900,43 @@ impl App {
         }
     }
 
+    /// Asks again for a Mix that could not be fetched for lack of network.
+    fn start_due_mix_retry(&mut self, now: Instant) {
+        let offline_until = self.offline_until(now);
+        let Account::SignedIn(session) = &self.account else {
+            return;
+        };
+        let Some(retry) = &mut self.mix_retry else {
+            return;
+        };
+        if retry.queue != self.queue_id {
+            self.mix_retry = None;
+            return;
+        }
+        if retry.send_at > now {
+            return;
+        }
+        if let Some(retry_at) = offline_until {
+            retry.send_at = retry_at;
+            return;
+        }
+        match self.services.deezer.mix(session, retry.seed.id) {
+            Ok(request) => {
+                let Some(MixRetry { queue, seed, .. }) = self.mix_retry.take() else {
+                    return;
+                };
+                self.spawn(async move {
+                    Completion::Mix {
+                        queue,
+                        seed,
+                        tracks: request.await,
+                    }
+                });
+            }
+            Err(limited) => retry.send_at = now + limited.retry_after,
+        }
+    }
+
     fn mix_arrived(&mut self, queue: QueueId, seed: Track, tracks: Result<Vec<Track>, LoadError>) {
         if matches!(tracks, Err(LoadError::SessionExpired)) && queue == self.queue_id {
             let now = self.services.clock.now();
@@ -754,6 +949,18 @@ impl App {
             self.session_expired(now);
             return;
         }
+        if let Err(LoadError::Failed(deezer::Error::Unreachable(_))) = tracks {
+            let send_at = self.network_lost(self.services.clock.now());
+            if queue == self.queue_id {
+                self.mix_retry = Some(MixRetry {
+                    queue,
+                    seed,
+                    send_at,
+                });
+            }
+            return;
+        }
+        self.connection = Connection::Online;
         // A Mix that could not be fetched is asked for again with the next
         // Track; until then the Queue plays what it has.
         if let (Some(current_queue), Ok(tracks)) = (&mut self.queue, tracks)
@@ -765,6 +972,7 @@ impl App {
 
     /// Loads the next Track while the current one plays.
     fn start_due_prefetch(&mut self, now: Instant) {
+        let offline_until = self.offline_until(now);
         if !matches!(self.account, Account::SignedIn(_))
             || !matches!(
                 self.current,
@@ -802,6 +1010,10 @@ impl App {
             return;
         };
         if !send_at.is_some_and(|due| due <= now) {
+            return;
+        }
+        if let Some(retry_at) = offline_until {
+            *send_at = Some(retry_at);
             return;
         }
         let Account::SignedIn(session) = &self.account else {
@@ -890,6 +1102,12 @@ impl App {
         let Account::SignedIn(session) = &self.account else {
             return;
         };
+        // A failed report is not retried, so Listens wait until another
+        // request has found Deezer reachable again rather than serve as a
+        // retry themselves.
+        if matches!(self.connection, Connection::Offline { .. }) {
+            return;
+        }
         if self
             .listens_postponed_until
             .is_some_and(|until| now < until)
@@ -1010,6 +1228,7 @@ impl App {
             })
         });
         let next = self.queue.as_ref().and_then(Queue::next);
+        let offline = matches!(self.connection, Connection::Offline { .. });
         playback_screen::render(
             frame,
             main,
@@ -1017,6 +1236,7 @@ impl App {
             next,
             self.services.player.volume(),
             self.volume_problem.as_deref(),
+            offline,
         );
         let key_hints = if self.search.is_open() {
             self.search.render(frame, main);

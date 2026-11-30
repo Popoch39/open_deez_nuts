@@ -163,6 +163,24 @@ fn encrypt(track_id: u64, mut stream: Vec<u8>) -> Vec<u8> {
     stream
 }
 
+/// A web player script holding [`TEST_KEY`] the way Deezer's holds its key:
+/// two URL-encoded arrays of eight bytes, each reversed, then interleaved.
+pub fn web_player_script() -> String {
+    let key = TEST_KEY.as_bytes();
+    let array = |parity: usize| {
+        let bytes: Vec<String> = (0..8)
+            .rev()
+            .map(|index| format!("0x{:02x}", key[index * 2 + parity]))
+            .collect();
+        format!("%5B{}%5D", bytes.join("%2C"))
+    };
+    format!(
+        "var a=decodeURIComponent(\"{}\"),b=decodeURIComponent(\"{}\");",
+        array(0),
+        array(1)
+    )
+}
+
 /// What the web player hands out when the player asks it for the key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WebPlayerKey {

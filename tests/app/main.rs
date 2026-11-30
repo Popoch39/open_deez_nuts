@@ -9,6 +9,7 @@ mod arl_expiry;
 mod harness;
 mod listens;
 mod mix;
+mod network_loss;
 mod playback_screen;
 mod playing;
 mod previous;
