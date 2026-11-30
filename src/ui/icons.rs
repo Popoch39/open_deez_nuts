@@ -11,4 +11,5 @@ pub const NEXT: &str = "\u{f051}";
 pub const QUEUE: &str = "\u{f03a}";
 pub const LOADING: &str = "\u{f254}";
 pub const WARNING: &str = "\u{f071}";
+pub const OFFLINE: &str = "\u{f05aa}";
 pub const VOLUME: &str = "\u{f028}";
