@@ -104,6 +104,9 @@ enum Status {
 
 /// How far one key press moves within the Track.
 const SEEK_STEP: Duration = Duration::from_secs(5);
+/// Once the current Track has played this long, "previous" restarts it
+/// instead of stepping back, as in other players.
+const RESTART_AFTER: Duration = Duration::from_secs(3);
 
 enum Direction {
     Backward,
@@ -122,6 +125,9 @@ pub struct App {
     queue: Option<Queue>,
     queue_id: QueueId,
     prefetch: Option<Prefetch>,
+    /// The Tracks played before the current one, oldest first, whatever
+    /// Queue they came from, for "previous" to step back through.
+    played: Vec<Track>,
     last_load: LoadId,
     completions: (Sender<Completion>, Receiver<Completion>),
     in_flight_requests: usize,
@@ -166,6 +172,7 @@ impl App {
             queue: None,
             queue_id: QueueId(0),
             prefetch: None,
+            played: Vec::new(),
             last_load: LoadId(0),
             completions: channel(),
             in_flight_requests: 0,
@@ -218,6 +225,7 @@ impl App {
                 KeyCode::Char('/') => self.search.open(),
                 KeyCode::Char(' ') => self.services.player.toggle_pause(now),
                 KeyCode::Char('n') => self.play_next(now),
+                KeyCode::Char('p') => self.previous(now),
                 KeyCode::Left | KeyCode::Char('h') => self.seek(Direction::Backward, now),
                 KeyCode::Right | KeyCode::Char('l') => self.seek(Direction::Forward, now),
                 KeyCode::Char('+') => {
@@ -244,6 +252,7 @@ impl App {
         let Some(track) = self.queue.as_mut().and_then(Queue::advance) else {
             return;
         };
+        self.leave_current();
         match self.prefetch.take() {
             Some(prefetch) if prefetch.track.id == track.id => {
                 self.services.player.stop();
@@ -259,6 +268,32 @@ impl App {
             }
             _ => self.start(track, now),
         }
+    }
+
+    /// Restarts the current Track once it has played for a while, or when
+    /// nothing was played before it; otherwise steps back to the Track
+    /// played before it, keeping the current one up next.
+    fn previous(&mut self, now: Instant) {
+        let elapsed = self
+            .current
+            .as_ref()
+            .filter(|current| matches!(current.status, Status::Playing))
+            .and_then(|_| self.services.player.progress(now))
+            .map(|progress| progress.elapsed);
+        if elapsed.is_some_and(|elapsed| elapsed > RESTART_AFTER) || self.played.is_empty() {
+            if elapsed.is_some() {
+                let result = self.services.player.seek(Duration::ZERO, now);
+                self.playback_failed(result);
+            }
+            return;
+        }
+        let Some(track) = self.played.pop() else {
+            return;
+        };
+        if let (Some(current), Some(queue)) = (self.current.take(), &mut self.queue) {
+            queue.put_back(current.track);
+        }
+        self.start(track, now);
     }
 
     fn seek(&mut self, direction: Direction, now: Instant) {
@@ -295,6 +330,7 @@ impl App {
 
     /// Stops what was playing and loads `track` in its place.
     fn start(&mut self, track: Track, now: Instant) {
+        self.leave_current();
         self.services.player.stop();
         self.current = Some(Current {
             track,
@@ -304,6 +340,18 @@ impl App {
             },
             mix_due: Some(now),
         });
+    }
+
+    /// Lets go of the current Track, remembering it if it was played.
+    fn leave_current(&mut self) {
+        if let Some(Current {
+            track,
+            status: Status::Playing,
+            ..
+        }) = self.current.take()
+        {
+            self.played.push(track);
+        }
     }
 
     fn new_load(&mut self) -> LoadId {
@@ -519,7 +567,7 @@ impl App {
             if let Err(error) = self.services.player.update(now) {
                 current.status = Status::Failed(play_failure(&error));
             } else if self.services.player.progress(now).is_none() {
-                self.current = None;
+                self.leave_current();
             }
         }
         if self.current.is_none() {
