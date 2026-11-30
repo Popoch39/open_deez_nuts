@@ -8,6 +8,7 @@ mod harness;
 mod mix;
 mod playback_screen;
 mod playing;
+mod quality;
 mod quitting;
 mod search;
 mod sign_in;

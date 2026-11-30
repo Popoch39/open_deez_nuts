@@ -28,6 +28,19 @@ const PAUSE: Duration = Duration::from_secs(1);
 /// Serves everything a search for "daft punk" and playing its first Track
 /// need, with `get_url` answered by `media_urls`.
 fn serve_track_with(harness: &Harness, media_urls: &str) -> SyntheticMedia {
+    serve_media(
+        harness,
+        media_urls,
+        synthetic_media(TRACK_ID, TRACK_SECONDS),
+    )
+}
+
+/// Same as [`serve_track_with`], with `media` on the CDN.
+pub(crate) fn serve_media(
+    harness: &Harness,
+    media_urls: &str,
+    media: SyntheticMedia,
+) -> SyntheticMedia {
     let deezer = harness.deezer();
     deezer.serve(
         Upstream::PublicApi,
@@ -49,7 +62,6 @@ fn serve_track_with(harness: &Harness, media_urls: &str) -> SyntheticMedia {
             .replace(RECORDED_CDN, &deezer.cdn_url())
             .into_bytes(),
     );
-    let media = synthetic_media(TRACK_ID, TRACK_SECONDS);
     deezer.serve_body(Upstream::Cdn, "GET", MEDIA_FILE, media.encrypted.clone());
     media
 }
