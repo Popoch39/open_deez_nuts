@@ -29,12 +29,20 @@ pub struct SyntheticMedia {
 /// `seconds` of 16-bit stereo FLAC at 8 kHz, encrypted for Track `track_id`
 /// with [`TEST_KEY`].
 pub fn synthetic_media(track_id: u64, seconds: usize) -> SyntheticMedia {
+    synthetic_media_of(track_id, seconds, |frame, channel| {
+        ((frame * 7 + channel * 5000) % 20000) as i16 - 10000
+    })
+}
+
+/// Like [`synthetic_media`], each sample being `sample(frame, channel)`.
+pub fn synthetic_media_of(
+    track_id: u64,
+    seconds: usize,
+    sample: impl Fn(usize, usize) -> i16,
+) -> SyntheticMedia {
     let frames = seconds * SAMPLE_RATE as usize;
     let values: Vec<i16> = (0..frames * CHANNELS)
-        .map(|index| {
-            let (frame, channel) = (index / CHANNELS, index % CHANNELS);
-            ((frame * 7 + channel * 5000) % 20000) as i16 - 10000
-        })
+        .map(|index| sample(index / CHANNELS, index % CHANNELS))
         .collect();
     let samples = values
         .iter()

@@ -26,7 +26,9 @@ use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 pub use audio::MemorySink;
 pub use clock::ManualClock;
 pub use deezer::{FixtureServer, RecordedRequest, Upstream, read_fixture};
-pub use media::{CHANNELS, SAMPLE_RATE, SyntheticMedia, WebPlayerKey, synthetic_media};
+pub use media::{
+    CHANNELS, SAMPLE_RATE, SyntheticMedia, WebPlayerKey, synthetic_media, synthetic_media_of,
+};
 pub use temp_dir::TempDir;
 
 pub const DEFAULT_WIDTH: u16 = 100;

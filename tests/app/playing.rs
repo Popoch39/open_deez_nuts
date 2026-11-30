@@ -8,7 +8,7 @@ use crate::support::{
 };
 
 /// The first Track of `search_track.json`.
-const TRACK_ID: u64 = 3135556;
+pub(crate) const TRACK_ID: u64 = 3135556;
 const TRACK_SECONDS: usize = 5;
 
 const LIST_DATA_CALL: &str =
@@ -28,6 +28,18 @@ const PAUSE: Duration = Duration::from_secs(1);
 /// Serves everything a search for "daft punk" and playing its first Track
 /// need, with `get_url` answered by `media_urls`.
 fn serve_track_with(harness: &Harness, media_urls: &str) -> SyntheticMedia {
+    let media = synthetic_media(TRACK_ID, TRACK_SECONDS);
+    serve_media(harness, media_urls, &media);
+    media
+}
+
+/// Serves everything a search for "daft punk" and playing its first Track
+/// need, the Track sounding as `media`.
+pub(crate) fn serve_track_sounding(harness: &Harness, media: &SyntheticMedia) {
+    serve_media(harness, &recorded_media_urls(), media);
+}
+
+fn serve_media(harness: &Harness, media_urls: &str, media: &SyntheticMedia) {
     let deezer = harness.deezer();
     deezer.serve(
         Upstream::PublicApi,
@@ -49,21 +61,19 @@ fn serve_track_with(harness: &Harness, media_urls: &str) -> SyntheticMedia {
             .replace(RECORDED_CDN, &deezer.cdn_url())
             .into_bytes(),
     );
-    let media = synthetic_media(TRACK_ID, TRACK_SECONDS);
     deezer.serve_body(Upstream::Cdn, "GET", MEDIA_FILE, media.encrypted.clone());
-    media
 }
 
 fn recorded_media_urls() -> String {
     String::from_utf8(read_fixture("media/get_url.json")).expect("UTF-8 fixture")
 }
 
-fn serve_track(harness: &Harness) -> SyntheticMedia {
+pub(crate) fn serve_track(harness: &Harness) -> SyntheticMedia {
     serve_track_with(harness, &recorded_media_urls())
 }
 
 /// Searches, then presses Enter on the first result.
-fn play_first_result(harness: &mut Harness) {
+pub(crate) fn play_first_result(harness: &mut Harness) {
     for character in "daft punk".chars() {
         harness.press(KeyCode::Char(character));
     }
