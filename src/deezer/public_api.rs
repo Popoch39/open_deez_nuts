@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use super::{Error, Track};
+use super::{Album, Error, Track};
 
 pub struct PublicApi {
     http: reqwest::Client,
@@ -33,6 +33,48 @@ impl PublicApi {
                 request.send().await?.error_for_status()?.json().await?;
             Ok(response
                 .into_result()?
+                .into_iter()
+                .map(TrackRecord::into_track)
+                .collect())
+        }
+    }
+
+    pub fn search_albums(
+        &self,
+        query: &str,
+    ) -> impl Future<Output = Result<Vec<Album>, Error>> + Send + 'static {
+        let request = self
+            .http
+            .get(format!("{}/search/album", self.base_url))
+            .query(&[("q", query)]);
+        async move {
+            let response: ListResponse<AlbumSummaryRecord> =
+                request.send().await?.error_for_status()?.json().await?;
+            Ok(response
+                .into_result()?
+                .into_iter()
+                .map(AlbumSummaryRecord::into_album)
+                .collect())
+        }
+    }
+
+    /// The Tracks of Album `album_id`, in the Album's order.
+    pub fn album_tracks(
+        &self,
+        album_id: u64,
+    ) -> impl Future<Output = Result<Vec<Track>, Error>> + Send + 'static {
+        let request = self.http.get(format!("{}/album/{album_id}", self.base_url));
+        async move {
+            let response: AlbumResponse = request.send().await?.error_for_status()?.json().await?;
+            if let Some(error) = response.error {
+                return Err(Error::Api {
+                    code: error.code,
+                    message: error.message,
+                });
+            }
+            Ok(response
+                .tracks
+                .data
                 .into_iter()
                 .map(TrackRecord::into_track)
                 .collect())
@@ -97,4 +139,36 @@ impl TrackRecord {
             duration: Duration::from_secs(self.duration),
         }
     }
+}
+
+#[derive(Deserialize)]
+struct AlbumSummaryRecord {
+    id: u64,
+    title: String,
+    nb_tracks: u32,
+    artist: ArtistRecord,
+}
+
+impl AlbumSummaryRecord {
+    fn into_album(self) -> Album {
+        Album {
+            id: self.id,
+            title: self.title,
+            artist: self.artist.name,
+            track_count: self.nb_tracks,
+        }
+    }
+}
+
+/// An Album with its Tracks, or the public API's `error` object.
+#[derive(Deserialize)]
+struct AlbumResponse {
+    #[serde(default)]
+    tracks: AlbumTracksRecord,
+    error: Option<ApiError>,
+}
+
+#[derive(Deserialize, Default)]
+struct AlbumTracksRecord {
+    data: Vec<TrackRecord>,
 }

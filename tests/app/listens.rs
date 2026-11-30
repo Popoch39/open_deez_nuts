@@ -196,6 +196,9 @@ fn a_track_the_mix_takes_over_from_names_the_mix_track_as_the_next() {
     play_first_result(&mut harness);
 
     harness.advance(Duration::from_secs(TRACK_SECONDS as u64 + 1));
+    // The search, the Mix and the next Track's media used up the rate
+    // limit: the Listen waits for its turn.
+    harness.advance(Duration::from_secs(10));
 
     let listen = only_listen(&harness);
     assert_eq!(listen["media"]["id"], TRACK_ID.to_string());
@@ -212,6 +215,9 @@ fn skipping_to_the_next_track_reports_the_one_skipped() {
     harness.advance(Duration::from_secs(2));
 
     harness.press(KeyCode::Char('n'));
+    // The search, the Mix and the next Track's media used up the rate
+    // limit: the Listen waits for its turn.
+    harness.advance(Duration::from_secs(10));
 
     let listen = only_listen(&harness);
     assert_eq!(listen["media"]["id"], TRACK_ID.to_string());
@@ -360,19 +366,18 @@ fn a_listen_beyond_the_rate_limit_waits_for_its_turn_instead_of_being_dropped() 
     serve_track(&harness);
     accept_listens(&harness);
     play_first_result(&mut harness);
-    // Sign-in, the search and the Track's media took 5 requests: 5 more
-    // searches use up the window.
-    harness.press(KeyCode::Char('/'));
-    for character in "abcde".chars() {
-        harness.press(KeyCode::Char(character));
-        harness.advance(Duration::from_millis(400));
-    }
-    harness.press(KeyCode::Esc);
+    // Sign-in, the search (Tracks and Albums), the Track's media and the
+    // Mix took 7 requests; the Listen of the Track replaced and the media of
+    // the one replacing it use up the window.
+    harness.advance(Duration::from_secs(1));
+    play_first_result_again(&mut harness);
+    harness.advance(Duration::from_secs(2));
 
     harness.press(KeyCode::Char('q'));
-    assert!(listens(&harness).is_empty());
+    assert_eq!(listens(&harness).len(), 1);
 
     harness.advance(Duration::from_secs(10));
-    let listen = only_listen(&harness);
-    assert_eq!(listen["lt"], 2);
+    let listens = listens(&harness);
+    assert_eq!(listens.len(), 2, "{listens:?}");
+    assert_eq!(listens[1]["lt"], 2);
 }

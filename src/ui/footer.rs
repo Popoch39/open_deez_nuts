@@ -64,8 +64,9 @@ pub fn sign_in_keys() -> Vec<KeyHint> {
     ]
 }
 
-/// No single letters: while the field has focus they are text.
-pub fn search_field_keys() -> Vec<KeyHint> {
+/// No single letters: while the field has focus they are text. `enter`:
+/// what Enter does to the selected result.
+pub fn search_field_keys(enter: &'static str) -> Vec<KeyHint> {
     vec![
         KeyHint {
             key: "↑↓",
@@ -73,7 +74,7 @@ pub fn search_field_keys() -> Vec<KeyHint> {
         },
         KeyHint {
             key: "Enter",
-            action: "Play",
+            action: enter,
         },
         KeyHint {
             key: "Tab",
@@ -86,7 +87,33 @@ pub fn search_field_keys() -> Vec<KeyHint> {
     ]
 }
 
-pub fn search_results_keys() -> Vec<KeyHint> {
+pub fn search_results_keys(enter: &'static str) -> Vec<KeyHint> {
+    vec![
+        KeyHint {
+            key: "↑↓/jk",
+            action: "Select",
+        },
+        KeyHint {
+            key: "Enter",
+            action: enter,
+        },
+        KeyHint {
+            key: "Tab",
+            action: "Search",
+        },
+        KeyHint {
+            key: "Esc",
+            action: "Close",
+        },
+        KeyHint {
+            key: "q",
+            action: "Quit",
+        },
+    ]
+}
+
+/// Inside an opened Album.
+pub fn album_keys() -> Vec<KeyHint> {
     vec![
         KeyHint {
             key: "↑↓/jk",
@@ -97,12 +124,8 @@ pub fn search_results_keys() -> Vec<KeyHint> {
             action: "Play",
         },
         KeyHint {
-            key: "Tab",
-            action: "Search",
-        },
-        KeyHint {
             key: "Esc",
-            action: "Close",
+            action: "Back",
         },
         KeyHint {
             key: "q",

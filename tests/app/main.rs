@@ -4,6 +4,7 @@
 
 mod support;
 
+mod album;
 mod harness;
 mod listens;
 mod mix;

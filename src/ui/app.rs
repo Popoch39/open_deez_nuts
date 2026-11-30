@@ -18,7 +18,7 @@ use crate::arl_store::ArlStore;
 use crate::clock::Clock;
 use crate::deezer::{
     self, Arl, ConfiguredKey, Deezer, KeyError, Listen, ListenContext, LoadError, LoadedTrack,
-    Quality, Session, SignInError, Track,
+    Quality, SearchResults, Session, SignInError, Track,
 };
 use crate::player::{PlayError, Player, Volume};
 use crate::queue::Queue;
@@ -44,7 +44,8 @@ pub struct Services {
 /// Work finished in the background, waiting to be applied to the
 /// interface.
 enum Completion {
-    Search(SearchId, Result<Vec<Track>, deezer::Error>),
+    Search(SearchId, Result<SearchResults, deezer::Error>),
+    AlbumTracks(u64, Result<Vec<Track>, deezer::Error>),
     SignIn(Result<Session, SignInError>),
     TrackLoaded(LoadId, Result<LoadedTrack, LoadError>),
     ListenReported,
@@ -228,10 +229,16 @@ impl App {
             match self.search.handle_key(key, now) {
                 KeyOutcome::Handled => return,
                 KeyOutcome::Play(track) => {
-                    let context = ListenContext::Search {
-                        query: self.search.searched().to_owned(),
+                    let context = self.search_context();
+                    self.start_queue(Queue::single(track.clone()), track, context, now);
+                    return;
+                }
+                KeyOutcome::PlayAlbum { tracks, start } => {
+                    let Some(track) = tracks.get(start).cloned() else {
+                        return;
                     };
-                    self.start_alone(track, context, now);
+                    let context = self.search_context();
+                    self.start_queue(Queue::album(tracks, start), track, context, now);
                     return;
                 }
                 KeyOutcome::Ignored => {}
@@ -255,10 +262,18 @@ impl App {
         }
     }
 
-    /// Plays `track` on its own, in place of whatever was playing and
+    /// Albums are reached through the search, so their Tracks are reported
+    /// as played from it.
+    fn search_context(&self) -> ListenContext {
+        ListenContext::Search {
+            query: self.search.searched().to_owned(),
+        }
+    }
+
+    /// Plays `track`, then `queue`, in place of whatever was playing and
     /// queued.
-    fn start_alone(&mut self, track: Track, context: ListenContext, now: Instant) {
-        self.queue = Some(Queue::single(track.clone()));
+    fn start_queue(&mut self, queue: Queue, track: Track, context: ListenContext, now: Instant) {
+        self.queue = Some(queue);
         self.queue_id = QueueId(self.queue_id.0 + 1);
         self.queue_context = Some(context.clone());
         self.prefetch = None;
@@ -356,6 +371,7 @@ impl App {
             self.in_flight_requests -= 1;
             match completion {
                 Completion::Search(search, result) => self.search.receive(search, result),
+                Completion::AlbumTracks(album, result) => self.search.receive_album(album, result),
                 Completion::SignIn(verdict) => self.sign_in_finished(verdict),
                 Completion::TrackLoaded(load, loaded) => self.track_loaded(load, loaded),
                 Completion::ListenReported => self.listens_in_flight -= 1,
@@ -374,12 +390,21 @@ impl App {
         self.start_due_prefetch(now);
         self.start_due_listens(now);
         if let Some(query) = self.search.due_search(now) {
-            match self.services.deezer.search_tracks(query) {
+            match self.services.deezer.search(query) {
                 Ok(request) => {
                     let search = self.search.search_sent();
                     self.spawn(async move { Completion::Search(search, request.await) });
                 }
                 Err(limited) => self.search.search_postponed(now + limited.retry_after),
+            }
+        }
+        if let Some(album) = self.search.due_album(now) {
+            match self.services.deezer.album_tracks(album) {
+                Ok(request) => {
+                    self.search.album_sent();
+                    self.spawn(async move { Completion::AlbumTracks(album, request.await) });
+                }
+                Err(limited) => self.search.album_postponed(now + limited.retry_after),
             }
         }
     }

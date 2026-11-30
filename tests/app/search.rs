@@ -69,12 +69,15 @@ fn selected_track(harness: &Harness) -> String {
     card.split('│').next().unwrap_or_default().trim().to_owned()
 }
 
+/// The Track searches sent; each one goes with an Album search for the
+/// same query.
 fn search_targets(harness: &Harness) -> Vec<String> {
     harness
         .deezer()
         .requests(Upstream::PublicApi)
         .into_iter()
         .map(|request| request.target)
+        .filter(|target| target.starts_with("/search/track"))
         .collect()
 }
 
@@ -311,18 +314,19 @@ fn searches_beyond_the_rate_limit_wait_for_their_turn() {
     harness.advance(Duration::from_secs(10));
     let typing_pause = Duration::from_millis(400);
 
-    for _ in 0..11 {
+    // Each search asks for Tracks and for Albums: 2 requests.
+    for _ in 0..6 {
         harness.press(KeyCode::Char('a'));
         harness.advance(typing_pause);
     }
-    assert_eq!(search_targets(&harness).len(), 10);
+    assert_eq!(search_targets(&harness).len(), 5);
     let screen = harness.screen();
     assert!(screen.contains(SKELETON), "{screen}");
 
-    harness.advance(Duration::from_secs(6));
+    harness.advance(Duration::from_secs(8));
     let targets = search_targets(&harness);
-    assert_eq!(targets.len(), 11);
-    assert_eq!(targets[10], format!("/search/track?q={}", "a".repeat(11)));
+    assert_eq!(targets.len(), 6);
+    assert_eq!(targets[5], format!("/search/track?q={}", "a".repeat(6)));
 }
 
 #[test]

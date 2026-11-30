@@ -14,6 +14,8 @@ const MIX_LOW_WATER: usize = 10;
 pub enum Source {
     /// One Track, started on its own: nothing follows it.
     Track(Track),
+    /// An Album, started from one of its Tracks: the Tracks after it follow.
+    Album { tracks: Vec<Track> },
     /// A Mix seeded by `seed`.
     Mix { seed: Track },
 }
@@ -37,6 +39,16 @@ impl Queue {
         }
     }
 
+    /// Album `tracks` from the one at `start` onward, that Track itself
+    /// excepted since it is the one to play now.
+    pub fn album(tracks: Vec<Track>, start: usize) -> Self {
+        Self {
+            seen: tracks.iter().map(|track| track.id).collect(),
+            upcoming: tracks.iter().skip(start + 1).cloned().collect(),
+            source: Source::Album { tracks },
+        }
+    }
+
     pub fn source(&self) -> &Source {
         &self.source
     }
@@ -56,7 +68,7 @@ impl Queue {
     pub fn wants_mix(&self) -> bool {
         match self.source {
             Source::Mix { .. } => self.upcoming.len() < MIX_LOW_WATER,
-            Source::Track(_) => self.upcoming.is_empty(),
+            Source::Track(_) | Source::Album { .. } => self.upcoming.is_empty(),
         }
     }
 

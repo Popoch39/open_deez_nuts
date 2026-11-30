@@ -57,6 +57,23 @@ pub struct Track {
     pub duration: Duration,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Album {
+    pub id: u64,
+    pub title: String,
+    pub artist: String,
+    pub track_count: u32,
+}
+
+/// What one search found.
+#[derive(Debug)]
+pub struct SearchResults {
+    pub tracks: Vec<Track>,
+    /// Kept apart from the Tracks, so that Albums Deezer failed to find
+    /// do not hide the Tracks it found.
+    pub albums: Result<Vec<Album>, Error>,
+}
+
 #[derive(Debug)]
 pub enum Error {
     /// Deezer could not be reached, or answered with an HTTP error.
@@ -252,14 +269,33 @@ impl Deezer {
         }
     }
 
-    /// Searches the catalogue for Tracks. The request is built now and sent
-    /// when the returned future is polled, on whatever runtime runs it.
-    pub fn search_tracks(
+    /// Searches the catalogue for Tracks and Albums. The requests are built
+    /// now and sent when the returned future is polled, on whatever runtime
+    /// runs it.
+    pub fn search(
         &self,
         query: &str,
+    ) -> Result<impl Future<Output = Result<SearchResults, Error>> + Send + 'static, RateLimited>
+    {
+        self.take_request_slots(2)?;
+        let tracks = self.public_api.search_tracks(query);
+        let albums = self.public_api.search_albums(query);
+        Ok(async move {
+            let tracks = tracks.await?;
+            Ok(SearchResults {
+                tracks,
+                albums: albums.await,
+            })
+        })
+    }
+
+    /// The Tracks of Album `album_id`, in order.
+    pub fn album_tracks(
+        &self,
+        album_id: u64,
     ) -> Result<impl Future<Output = Result<Vec<Track>, Error>> + Send + 'static, RateLimited> {
         self.take_request_slots(1)?;
-        Ok(self.public_api.search_tracks(query))
+        Ok(self.public_api.album_tracks(album_id))
     }
 
     /// Checks with Deezer that `arl` belongs to an account on a paid offer.
