@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -19,8 +19,9 @@ use crate::clock::Clock;
 use crate::deezer::{
     self, Arl, ConfiguredKey, Deezer, KeyError, LoadError, Session, SignInError, Track,
 };
-use crate::player::{PlayError, Player};
+use crate::player::{PlayError, Player, Volume};
 use crate::queue::Queue;
+use crate::volume_store::VolumeStore;
 
 /// Everything the application talks to outside itself. The binary wires the
 /// real ones; the test harness swaps in fixtures.
@@ -34,6 +35,7 @@ pub struct Services {
     pub arl_store: ArlStore,
     /// An ARL supplied for this launch only; used instead of the stored one.
     pub environment_arl: Option<Arl>,
+    pub volume_store: VolumeStore,
     /// Where the configuration file is, to point the Listener at it.
     pub config_path: PathBuf,
 }
@@ -101,6 +103,14 @@ enum Status {
     Failed(String),
 }
 
+/// How far one key press moves within the Track.
+const SEEK_STEP: Duration = Duration::from_secs(5);
+
+enum Direction {
+    Backward,
+    Forward,
+}
+
 /// Below this, the playback screen cannot be laid out without overlapping.
 const MIN_WIDTH: u16 = 60;
 const MIN_HEIGHT: u16 = 16;
@@ -117,6 +127,8 @@ pub struct App {
     last_load: LoadId,
     completions: (Sender<Completion>, Receiver<Completion>),
     in_flight_requests: usize,
+    /// Why the volume could not be read or saved, for the Listener.
+    volume_problem: Option<String>,
     quit: bool,
 }
 
@@ -134,6 +146,20 @@ impl App {
                 )),
             },
         };
+        let mut volume_problem = None;
+        match services.volume_store.load() {
+            Ok(Some(volume)) => services
+                .player
+                .set_volume(volume, now)
+                .expect("nothing is playing yet, so there is nothing to fail"),
+            Ok(None) => {}
+            Err(error) => {
+                volume_problem = Some(format!(
+                    "could not read {}: {error}",
+                    services.volume_store.path().display()
+                ));
+            }
+        }
         Self {
             services,
             account: Account::SignedOut(sign_in),
@@ -146,6 +172,7 @@ impl App {
             last_load: LoadId(0),
             completions: channel(),
             in_flight_requests: 0,
+            volume_problem,
             quit: false,
         }
     }
@@ -196,7 +223,8 @@ impl App {
                 return;
             }
         }
-        if key.modifiers.is_empty() {
+        // Shift is reported with the characters it types, such as `+`.
+        if key.modifiers.difference(KeyModifiers::SHIFT).is_empty() {
             match key.code {
                 KeyCode::Char('q') => self.quit(),
                 KeyCode::Char('/') => {
@@ -206,6 +234,12 @@ impl App {
                 KeyCode::Char(' ') => self.services.player.toggle_pause(now),
                 KeyCode::Char('n') => self.play_next(now),
                 KeyCode::Char('u') => self.queue_popup.open(),
+                KeyCode::Left | KeyCode::Char('h') => self.seek(Direction::Backward, now),
+                KeyCode::Right | KeyCode::Char('l') => self.seek(Direction::Forward, now),
+                KeyCode::Char('+') => {
+                    self.set_volume(self.services.player.volume().louder(), now);
+                }
+                KeyCode::Char('-') => self.set_volume(self.services.player.volume().quieter(), now),
                 _ => {}
             }
         }
@@ -240,6 +274,38 @@ impl App {
                 });
             }
             _ => self.start(track, now),
+        }
+    }
+
+    fn seek(&mut self, direction: Direction, now: Instant) {
+        let Some(progress) = self.services.player.progress(now) else {
+            return;
+        };
+        let target = match direction {
+            Direction::Backward => progress.elapsed.saturating_sub(SEEK_STEP),
+            Direction::Forward => progress.elapsed + SEEK_STEP,
+        };
+        let result = self.services.player.seek(target, now);
+        self.playback_failed(result);
+    }
+
+    fn set_volume(&mut self, volume: Volume, now: Instant) {
+        let result = self.services.player.set_volume(volume, now);
+        self.playback_failed(result);
+        self.volume_problem = self.services.volume_store.save(volume).err().map(|error| {
+            format!(
+                "not remembered in {}: {error}",
+                self.services.volume_store.path().display()
+            )
+        });
+    }
+
+    /// Shows why playback stopped, if it did.
+    fn playback_failed(&mut self, result: Result<(), PlayError>) {
+        if let Err(error) = result
+            && let Some(current) = &mut self.current
+        {
+            current.status = Status::Failed(play_failure(&error));
         }
     }
 
@@ -557,7 +623,14 @@ impl App {
             })
         });
         let next = self.queue.as_ref().and_then(Queue::next);
-        playback_screen::render(frame, main, now_playing.as_ref(), next);
+        playback_screen::render(
+            frame,
+            main,
+            now_playing.as_ref(),
+            next,
+            self.services.player.volume(),
+            self.volume_problem.as_deref(),
+        );
         let key_hints = if self.search.is_open() {
             self.search.render(frame, main);
             self.search.key_hints()
