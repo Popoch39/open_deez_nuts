@@ -10,14 +10,14 @@ use crate::playing::{
 };
 use crate::support::{Harness, SyntheticMedia, TEST_ARL, Upstream, read_fixture, synthetic_media};
 
-const MIX_CALL: &str = "/ajax/gw-light.php?method=song.getSearchTrackMix&input=3&api_version=1.0&api_token=FAKE_API_TOKEN";
-const RECORDED_MIX: &str = "private_api/song_get_search_track_mix.json";
+pub(crate) const MIX_CALL: &str = "/ajax/gw-light.php?method=song.getSearchTrackMix&input=3&api_version=1.0&api_token=FAKE_API_TOKEN";
+pub(crate) const RECORDED_MIX: &str = "private_api/song_get_search_track_mix.json";
 
 /// The recorded Mix seeded by [`TRACK_ID`]: the seed itself, then these two.
 pub(crate) const AERODYNAMIC: u64 = 3135554;
 pub(crate) const AROUND_THE_WORLD: u64 = 3167843;
 /// Tracks of a later answer to the Mix call, derived from the recorded one.
-const DIGITAL_LOVE: u64 = 3135560;
+pub(crate) const DIGITAL_LOVE: u64 = 3135560;
 const SOMETHING_ABOUT_US: u64 = 3135561;
 
 /// Long enough for a test to skip through Mix Tracks before they end.
@@ -77,7 +77,7 @@ pub(crate) fn serve_track_and_mix(harness: &Harness) -> SyntheticMedia {
 
 /// A later answer to the Mix call: the recorded one with its two last
 /// Tracks replaced by others.
-fn serve_refill(harness: &Harness) {
+pub(crate) fn serve_refill(harness: &Harness) {
     let refill = String::from_utf8(read_fixture(RECORDED_MIX))
         .expect("UTF-8 fixture")
         .replace(&AERODYNAMIC.to_string(), &DIGITAL_LOVE.to_string())
