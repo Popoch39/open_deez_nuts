@@ -3,11 +3,12 @@
 use std::io::Cursor;
 
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
-use symphonia::core::errors::Error;
+use symphonia::core::errors::{Error, SeekErrorKind};
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
+use symphonia::core::units::Timestamp;
 
 use super::AudioFormat;
 
@@ -21,6 +22,10 @@ pub struct Decoder {
     pending: Vec<f32>,
     /// How many of `pending` have been read.
     read: usize,
+    /// Samples still to drop after a seek: the media can only be entered
+    /// at the start of a packet, which may come before where the seek
+    /// should land.
+    skip: usize,
 }
 
 impl Decoder {
@@ -62,6 +67,7 @@ impl Decoder {
             decoder,
             pending: Vec::new(),
             read: 0,
+            skip: 0,
         })
     }
 
@@ -72,6 +78,35 @@ impl Decoder {
     /// How many frames the media holds, if it says.
     pub fn frames(&self) -> Option<u64> {
         self.frames
+    }
+
+    /// Makes the next read start at `frame`. Returns `false`, and moves
+    /// nowhere, when the media ends before `frame`.
+    pub fn seek(&mut self, frame: u64) -> Result<bool, String> {
+        let Ok(ts) = i64::try_from(frame) else {
+            return Ok(false);
+        };
+        let seeked = match self.reader.seek(
+            SeekMode::Accurate,
+            SeekTo::Timestamp {
+                ts: Timestamp::new(ts),
+                track_id: self.track_id,
+            },
+        ) {
+            Ok(seeked) => seeked,
+            Err(Error::SeekError(SeekErrorKind::OutOfRange)) => return Ok(false),
+            Err(error) => return Err(error.to_string()),
+        };
+        self.decoder.reset();
+        self.pending.clear();
+        self.read = 0;
+        let early_frames = seeked
+            .required_ts
+            .get()
+            .saturating_sub(seeked.actual_ts.get());
+        self.skip = usize::try_from(early_frames).map_err(|_| "the seek landed out of range")?
+            * usize::from(self.format.channels);
+        Ok(true)
     }
 
     /// Up to `max` interleaved samples; none once the media is over.
@@ -91,7 +126,8 @@ impl Decoder {
                 Ok(buffer) => {
                     self.pending.resize(buffer.samples_interleaved(), 0.0);
                     buffer.copy_to_slice_interleaved(&mut self.pending);
-                    self.read = 0;
+                    self.read = self.skip.min(self.pending.len());
+                    self.skip -= self.read;
                 }
                 // A damaged packet costs a moment of silence, not the
                 // whole Track.

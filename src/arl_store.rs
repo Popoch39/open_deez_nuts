@@ -7,6 +7,7 @@ use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use crate::data_home;
 use crate::deezer::Arl;
 
 /// Supplies the ARL without storing it, for launching the player from
@@ -24,20 +25,7 @@ impl ArlStore {
     /// In the XDG data directory rather than the configuration one, so that
     /// sharing the configuration directory never shares the ARL.
     pub fn default_location() -> io::Result<Self> {
-        // The XDG specification says to ignore a relative path.
-        let data_home = std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| {
-                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
-            })
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "neither XDG_DATA_HOME nor HOME is set",
-                )
-            })?;
-        Ok(Self::in_data_home(&data_home))
+        Ok(Self::in_data_home(&data_home::locate()?))
     }
 
     pub fn in_data_home(data_home: &Path) -> Self {

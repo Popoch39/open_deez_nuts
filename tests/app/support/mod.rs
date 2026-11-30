@@ -18,6 +18,7 @@ use odn::config::ConfigFile;
 use odn::deezer::{Arl, Deezer, KeyFingerprint, KeySource, StreamKeys, WebPlayer};
 use odn::player::Player;
 use odn::ui::{App, Services};
+use odn::volume_store::VolumeStore;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Cell;
@@ -208,6 +209,7 @@ impl Launch {
             environment_arl: self
                 .environment_arl
                 .map(|arl| Arl::new(arl).expect("a well-formed test ARL")),
+            volume_store: VolumeStore::in_data_home(self.data_dir.path()),
             config_path: config_file.path().to_owned(),
         });
         let terminal = Terminal::new(TestBackend::new(self.width, self.height))
