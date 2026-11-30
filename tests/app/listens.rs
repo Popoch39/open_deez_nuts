@@ -4,10 +4,13 @@ use ratatui::crossterm::event::KeyCode;
 use serde_json::Value;
 
 use crate::mix::{AERODYNAMIC, serve_track_and_mix};
-use crate::playing::{PAUSE, TRACK_ID, TRACK_SECONDS, play_first_result, serve_media, serve_track};
+use crate::playing::{
+    PAUSE, TRACK_ID, TRACK_SECONDS, play_first_result, recorded_media_urls, serve_media,
+    serve_track,
+};
 use crate::support::{
     CLOCK_START_UNIX_SECONDS, Harness, SESSION_COOKIE, TEST_ARL, Upstream, read_fixture,
-    synthetic_mp3,
+    synthetic_media, synthetic_mp3,
 };
 
 /// The gateway call that reports a Listen, as the Deezer layer sends it.
@@ -233,6 +236,47 @@ fn time_spent_paused_is_not_counted_but_each_pause_is() {
     let listen = only_listen(&harness);
     assert_eq!(listen["lt"], 2);
     assert_eq!(listen["stat"]["pause"], 1);
+}
+
+#[test]
+fn each_seek_is_counted_and_only_the_time_heard_is() {
+    let mut harness = Harness::launch();
+    serve_media(
+        &harness,
+        &recorded_media_urls(),
+        synthetic_media(TRACK_ID, 20),
+    );
+    accept_listens(&harness);
+    play_first_result(&mut harness);
+    harness.advance(Duration::from_secs(1));
+    harness.press(KeyCode::Right);
+    harness.advance(Duration::from_secs(1));
+    harness.press(KeyCode::Right);
+    harness.advance(Duration::from_secs(1));
+    assert!(harness.screen().contains("0:13"), "{}", harness.screen());
+
+    harness.press(KeyCode::Char('q'));
+
+    let listen = only_listen(&harness);
+    assert_eq!(listen["lt"], 3);
+    assert_eq!(listen["stat"]["seek"], 2);
+}
+
+#[test]
+fn changing_the_volume_is_not_a_seek() {
+    let mut harness = Harness::launch();
+    serve_track(&harness);
+    accept_listens(&harness);
+    play_first_result(&mut harness);
+    harness.advance(Duration::from_secs(1));
+    harness.press(KeyCode::Char('-'));
+    harness.advance(Duration::from_secs(1));
+
+    harness.press(KeyCode::Char('q'));
+
+    let listen = only_listen(&harness);
+    assert_eq!(listen["lt"], 2);
+    assert_eq!(listen["stat"]["seek"], 0);
 }
 
 #[test]

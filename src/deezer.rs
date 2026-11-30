@@ -195,6 +195,7 @@ pub struct Listen {
     /// Time spent playing, pauses left out.
     pub heard: Duration,
     pub pauses: u32,
+    pub seeks: u32,
     /// The Track that took over, when another one did.
     pub next_track_id: Option<u64>,
 }

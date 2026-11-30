@@ -9,6 +9,7 @@ use odn::config::ConfigFile;
 use odn::deezer::{Arl, Deezer, Endpoints, KeyFingerprint, StreamKeys, WebPlayer};
 use odn::player::{Player, SoundCard};
 use odn::ui::{App, Services};
+use odn::volume_store::VolumeStore;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste};
 use ratatui::crossterm::execute;
@@ -71,6 +72,7 @@ fn play() -> io::Result<()> {
         environment_arl: std::env::var(ARL_VARIABLE)
             .ok()
             .and_then(|text| Arl::new(&text)),
+        volume_store: VolumeStore::default_location()?,
         config_path: config_file.path().to_owned(),
     });
     // Also installs a panic hook that restores the terminal before the

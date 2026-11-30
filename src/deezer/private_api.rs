@@ -284,7 +284,7 @@ impl ListenParams {
             media: ListenMedia::track(listen.track_id, Some(listen.quality.format())),
             kind: 0,
             stat: ListenStat {
-                seek: 0,
+                seek: listen.seeks,
                 pause: listen.pauses,
                 sync: 0,
             },
