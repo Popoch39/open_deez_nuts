@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use ratatui::crossterm::event::KeyCode;
 use ratatui::style::Color;
 
 use crate::support::Harness;
@@ -7,8 +8,10 @@ use crate::support::Harness;
 const TOKYO_NIGHT_BACKGROUND: Color = Color::Rgb(0x1a, 0x1b, 0x26);
 
 #[test]
-fn launch_shows_the_empty_playback_screen_and_its_footer() {
-    let harness = Harness::launch();
+fn closing_the_search_at_launch_shows_the_empty_playback_screen_and_its_footer() {
+    let mut harness = Harness::launch();
+
+    harness.press(KeyCode::Esc);
 
     let screen = harness.screen();
     assert!(screen.contains("Now Playing"), "{screen}");
@@ -51,6 +54,7 @@ fn the_layout_follows_the_terminal_when_it_is_resized() {
 #[test]
 fn nothing_plays_on_its_own_after_launch() {
     let mut harness = Harness::launch();
+    harness.press(KeyCode::Esc);
 
     harness.advance(Duration::from_secs(60));
 

@@ -7,3 +7,4 @@ mod support;
 mod harness;
 mod playback_screen;
 mod quitting;
+mod search;

@@ -5,6 +5,7 @@ mod app;
 mod footer;
 mod icons;
 mod playback_screen;
+mod search_popup;
 mod theme;
 
 pub use app::{App, Services};

@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
 use ratatui::Frame;
-use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
+use super::search_popup::SearchPopup;
 use super::{footer, playback_screen, theme};
 use crate::clock::Clock;
 use crate::deezer::Endpoints;
@@ -25,6 +26,7 @@ const MIN_HEIGHT: u16 = 16;
 
 pub struct App {
     services: Services,
+    search: SearchPopup,
     quit: bool,
 }
 
@@ -32,6 +34,7 @@ impl App {
     pub fn new(services: Services) -> Self {
         Self {
             services,
+            search: SearchPopup::new(),
             quit: false,
         }
     }
@@ -39,13 +42,30 @@ impl App {
     pub fn handle_event(&mut self, event: Event) {
         // Resizes need no handling: every frame is laid out from the
         // terminal's current size.
-        if let Event::Key(key) = event
-            && key.kind == KeyEventKind::Press
-            && is_quit(key)
-        {
-            self.services.player.stop();
-            self.quit = true;
+        let Event::Key(key) = event else {
+            return;
+        };
+        if key.kind != KeyEventKind::Press {
+            return;
         }
+        // Raw mode turns Ctrl+C into a key press instead of a signal, and
+        // it must quit from anywhere, even while typing a search.
+        if key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL {
+            self.quit();
+        } else if self.search.is_open() {
+            self.search.handle_key(key);
+        } else if key.modifiers.is_empty() {
+            match key.code {
+                KeyCode::Char('q') => self.quit(),
+                KeyCode::Char('/') => self.search.open(),
+                _ => {}
+            }
+        }
+    }
+
+    fn quit(&mut self) {
+        self.services.player.stop();
+        self.quit = true;
     }
 
     pub fn has_quit(&self) -> bool {
@@ -62,6 +82,9 @@ impl App {
         let [main, footer_area] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
         playback_screen::render(frame, main);
+        if self.search.is_open() {
+            self.search.render(frame, main);
+        }
         footer::render(frame, footer_area, &footer::playback_keys());
     }
 }
@@ -83,13 +106,4 @@ fn render_too_small(frame: &mut Frame, area: Rect) {
         .flex(Flex::Center)
         .areas(area);
     frame.render_widget(message, middle);
-}
-
-fn is_quit(key: KeyEvent) -> bool {
-    match key.code {
-        KeyCode::Char('q') => key.modifiers.is_empty(),
-        // Raw mode turns Ctrl+C into a key press instead of a signal.
-        KeyCode::Char('c') => key.modifiers == KeyModifiers::CONTROL,
-        _ => false,
-    }
 }

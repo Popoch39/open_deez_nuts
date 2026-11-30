@@ -5,6 +5,7 @@ use crate::support::Harness;
 #[test]
 fn the_quit_key_exits_and_stops_the_music() {
     let mut harness = Harness::launch();
+    harness.press(KeyCode::Esc);
     assert!(!harness.has_quit());
 
     harness.press(KeyCode::Char('q'));
