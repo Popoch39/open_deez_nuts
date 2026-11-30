@@ -168,6 +168,51 @@ impl Player {
         Ok(())
     }
 
+    /// Moves playback to `target` into the Track, dropping what the output
+    /// still holds. Seeking past the end ends the Track.
+    pub fn seek(&mut self, target: Duration, now: Instant) -> Result<(), PlayError> {
+        let result = self.restart_at(target, now);
+        if result.is_err() {
+            self.playback = None;
+        }
+        result
+    }
+
+    fn restart_at(&mut self, target: Duration, now: Instant) -> Result<(), PlayError> {
+        let Some(playback) = &mut self.playback else {
+            return Ok(());
+        };
+        let frame = frames_in(target, playback.format.sample_rate);
+        let within = playback
+            .decoder
+            .frames()
+            .is_none_or(|frames| frame < frames)
+            && playback
+                .decoder
+                .seek(frame)
+                .map_err(PlayError::Undecodable)?;
+        if !within {
+            self.stop();
+            return Ok(());
+        }
+        playback.fed_frames = frame;
+        playback.exhausted = false;
+        self.sink
+            .begin(playback.format)
+            .map_err(PlayError::Output)?;
+        playback.position = match playback.position {
+            Position::Running { .. } => Position::Running {
+                since: now - target,
+            },
+            Position::Paused { .. } => {
+                // A new stream starts out playing.
+                self.sink.pause();
+                Position::Paused { at: target }
+            }
+        };
+        self.feed(now)
+    }
+
     /// Pauses, or resumes where it was paused.
     pub fn toggle_pause(&mut self, now: Instant) {
         let Some(playback) = &mut self.playback else {

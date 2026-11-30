@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -68,6 +68,14 @@ enum Status {
     },
     Playing,
     Failed(String),
+}
+
+/// How far one key press moves within the Track.
+const SEEK_STEP: Duration = Duration::from_secs(5);
+
+enum Direction {
+    Backward,
+    Forward,
 }
 
 /// Below this, the playback screen cannot be laid out without overlapping.
@@ -153,8 +161,25 @@ impl App {
                 KeyCode::Char('q') => self.quit(),
                 KeyCode::Char('/') => self.search.open(),
                 KeyCode::Char(' ') => self.services.player.toggle_pause(now),
+                KeyCode::Left | KeyCode::Char('h') => self.seek(Direction::Backward, now),
+                KeyCode::Right | KeyCode::Char('l') => self.seek(Direction::Forward, now),
                 _ => {}
             }
+        }
+    }
+
+    fn seek(&mut self, direction: Direction, now: Instant) {
+        let Some(progress) = self.services.player.progress(now) else {
+            return;
+        };
+        let target = match direction {
+            Direction::Backward => progress.elapsed.saturating_sub(SEEK_STEP),
+            Direction::Forward => progress.elapsed + SEEK_STEP,
+        };
+        if let Err(error) = self.services.player.seek(target, now)
+            && let Some(current) = &mut self.current
+        {
+            current.status = Status::Failed(play_failure(&error));
         }
     }
 
