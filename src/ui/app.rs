@@ -11,6 +11,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use super::playback_screen::{self, NowPlaying};
+use super::queue_popup::QueuePopup;
 use super::search_popup::{KeyOutcome, SearchId, SearchPopup};
 use super::sign_in_screen::{ArlSource, SignInScreen};
 use super::{footer, theme};
@@ -154,6 +155,7 @@ pub struct App {
     services: Services,
     account: Account,
     search: SearchPopup,
+    queue_popup: QueuePopup,
     current: Option<Current>,
     queue: Option<Queue>,
     queue_id: QueueId,
@@ -214,6 +216,7 @@ impl App {
             services,
             account: Account::SignedOut(sign_in),
             search: SearchPopup::new(),
+            queue_popup: QueuePopup::new(),
             current: None,
             queue: None,
             queue_id: QueueId(0),
@@ -274,14 +277,27 @@ impl App {
                 KeyOutcome::Ignored => {}
             }
         }
+        if self.queue_popup.is_open() {
+            let upcoming = self
+                .queue
+                .as_ref()
+                .map_or(0, |queue| queue.upcoming().count());
+            if self.queue_popup.handle_key(key, upcoming) {
+                return;
+            }
+        }
         // Shift is reported with the characters it types, such as `+`.
         if key.modifiers.difference(KeyModifiers::SHIFT).is_empty() {
             match key.code {
                 KeyCode::Char('q') => self.quit(),
-                KeyCode::Char('/') => self.search.open(),
+                KeyCode::Char('/') => {
+                    self.queue_popup.close();
+                    self.search.open();
+                }
                 KeyCode::Char(' ') => self.services.player.toggle_pause(now),
                 KeyCode::Char('n') => self.play_next(now),
                 KeyCode::Char('p') => self.previous(now),
+                KeyCode::Char('u') => self.queue_popup.open(),
                 KeyCode::Left | KeyCode::Char('h') => self.seek(Direction::Backward, now),
                 KeyCode::Right | KeyCode::Char('l') => self.seek(Direction::Forward, now),
                 KeyCode::Char('+') => {
@@ -908,6 +924,10 @@ impl App {
         let key_hints = if self.search.is_open() {
             self.search.render(frame, main);
             self.search.key_hints()
+        } else if self.queue_popup.is_open() {
+            let upcoming: Vec<_> = self.queue.iter().flat_map(Queue::upcoming).collect();
+            self.queue_popup.render(frame, main, &upcoming);
+            footer::queue_keys(self.services.player.progress(now).is_some(), next.is_some())
         } else {
             footer::playback_keys(self.services.player.progress(now).is_some(), next.is_some())
         };

@@ -46,6 +46,11 @@ impl Queue {
         self.upcoming.front()
     }
 
+    /// Every Track still to play, in order.
+    pub fn upcoming(&self) -> impl Iterator<Item = &Track> {
+        self.upcoming.iter()
+    }
+
     /// Takes the next Track out, as it starts playing.
     pub fn advance(&mut self) -> Option<Track> {
         self.upcoming.pop_front()
