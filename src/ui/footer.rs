@@ -11,17 +11,26 @@ pub struct KeyHint {
     pub action: &'static str,
 }
 
-pub fn playback_keys() -> Vec<KeyHint> {
-    vec![
-        KeyHint {
-            key: "/",
-            action: "Search",
-        },
-        KeyHint {
-            key: "q",
-            action: "Quit",
-        },
-    ]
+/// `playing`: whether there is a Track to pause.
+pub fn playback_keys(playing: bool) -> Vec<KeyHint> {
+    let pause = KeyHint {
+        key: "Space",
+        action: "Pause",
+    };
+    playing
+        .then_some(pause)
+        .into_iter()
+        .chain([
+            KeyHint {
+                key: "/",
+                action: "Search",
+            },
+            KeyHint {
+                key: "q",
+                action: "Quit",
+            },
+        ])
+        .collect()
 }
 
 /// No single letters: the field takes them all.
@@ -46,6 +55,10 @@ pub fn search_field_keys() -> Vec<KeyHint> {
             action: "Select",
         },
         KeyHint {
+            key: "Enter",
+            action: "Play",
+        },
+        KeyHint {
             key: "Tab",
             action: "Results",
         },
@@ -61,6 +74,10 @@ pub fn search_results_keys() -> Vec<KeyHint> {
         KeyHint {
             key: "↑↓/jk",
             action: "Select",
+        },
+        KeyHint {
+            key: "Enter",
+            action: "Play",
         },
         KeyHint {
             key: "Tab",

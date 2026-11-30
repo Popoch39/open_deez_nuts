@@ -1,6 +1,7 @@
 //! The Deezer layer: the official public API and the private web API behind
 //! one interface (ADR 0002).
 
+mod media;
 mod private_api;
 mod public_api;
 mod rate_limit;
@@ -15,7 +16,10 @@ use std::time::Duration;
 use crate::clock::Clock;
 use rate_limit::RateLimiter;
 pub use stream_cipher::decrypt_stream;
-pub use stream_key::{KeyFingerprint, StreamKey};
+pub use stream_key::{
+    ConfiguredKey, KeyError, KeyFingerprint, KeySource, KeySourceError, StreamKey, StreamKeys,
+    WebPlayer, key_from_bundle,
+};
 
 /// Requests allowed to Deezer in any `RATE_LIMIT_WINDOW`.
 const RATE_LIMIT_REQUESTS: usize = 10;
@@ -27,8 +31,10 @@ const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(10);
 pub struct Endpoints {
     /// Official, unauthenticated API: catalogue, search, Covers.
     pub public_api: String,
-    /// Private web API: sign-in, Mix, media, Listen reporting.
+    /// Private web API: sign-in, Mix, track tokens, Listen reporting.
     pub private_api: String,
+    /// Media service: turns track tokens into media URLs.
+    pub media: String,
 }
 
 impl Endpoints {
@@ -36,6 +42,7 @@ impl Endpoints {
         Self {
             public_api: "https://api.deezer.com".to_owned(),
             private_api: "https://www.deezer.com".to_owned(),
+            media: "https://media.deezer.com".to_owned(),
         }
     }
 }
@@ -72,6 +79,7 @@ impl std::error::Error for Error {}
 
 /// The Listener's credential. It must never reach the screen, a log or an
 /// error message, so it has no `Display` and its `Debug` is redacted.
+#[derive(Clone)]
 pub struct Arl(String);
 
 impl Arl {
@@ -111,6 +119,59 @@ pub enum SignInError {
     Failed(Error),
 }
 
+/// What Deezer handed out when it accepted an ARL, needed for every later
+/// call to the private web API. As secret as the ARL itself.
+#[derive(Clone)]
+pub struct Session {
+    arl: Arl,
+    /// The session cookie Deezer set, if it set one.
+    sid: Option<String>,
+    /// Sent with every gateway call but the account one.
+    api_token: String,
+    /// Sent to the media service.
+    license_token: String,
+}
+
+impl Session {
+    /// The `Cookie` header for the gateway.
+    fn cookie(&self) -> String {
+        match &self.sid {
+            Some(sid) => format!("arl={}; sid={sid}", self.arl.expose()),
+            None => format!("arl={}", self.arl.expose()),
+        }
+    }
+}
+
+impl fmt::Debug for Session {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Session(<redacted>)")
+    }
+}
+
+/// Why a Track's media could not be loaded.
+#[derive(Debug)]
+pub enum LoadError {
+    /// Deezer could not be reached.
+    Failed(Error),
+    /// Deezer declined to serve this Track.
+    Unavailable(String),
+    /// Deezer answered in a way this version of the player does not
+    /// understand: something changed on Deezer's side.
+    Changed(String),
+    /// No stream key could be found to decrypt the media with.
+    NoKey(KeyError),
+}
+
+impl From<reqwest::Error> for LoadError {
+    fn from(error: reqwest::Error) -> Self {
+        if error.is_decode() {
+            Self::Changed(format!("unexpected response: {error}"))
+        } else {
+            Self::Failed(Error::Http(error))
+        }
+    }
+}
+
 /// The request was not sent, to stay within the client-side rate limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RateLimited {
@@ -128,15 +189,19 @@ impl From<reqwest::Error> for Error {
 pub struct Deezer {
     public_api: public_api::PublicApi,
     private_api: private_api::PrivateApi,
+    media: media::MediaService,
+    stream_keys: StreamKeys,
     clock: Arc<dyn Clock>,
     rate_limiter: Mutex<RateLimiter>,
 }
 
 impl Deezer {
-    pub fn new(endpoints: Endpoints, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(endpoints: Endpoints, clock: Arc<dyn Clock>, stream_keys: StreamKeys) -> Self {
         Self {
             public_api: public_api::PublicApi::new(endpoints.public_api),
             private_api: private_api::PrivateApi::new(endpoints.private_api),
+            media: media::MediaService::new(endpoints.media),
+            stream_keys,
             clock,
             rate_limiter: Mutex::new(RateLimiter::new(RATE_LIMIT_REQUESTS, RATE_LIMIT_WINDOW)),
         }
@@ -148,7 +213,7 @@ impl Deezer {
         &self,
         query: &str,
     ) -> Result<impl Future<Output = Result<Vec<Track>, Error>> + Send + 'static, RateLimited> {
-        self.take_request_slot()?;
+        self.take_request_slots(1)?;
         Ok(self.public_api.search_tracks(query))
     }
 
@@ -156,16 +221,43 @@ impl Deezer {
     pub fn sign_in(
         &self,
         arl: &Arl,
-    ) -> Result<impl Future<Output = Result<(), SignInError>> + Send + 'static, RateLimited> {
-        self.take_request_slot()?;
+    ) -> Result<impl Future<Output = Result<Session, SignInError>> + Send + 'static, RateLimited>
+    {
+        self.take_request_slots(1)?;
         Ok(self.private_api.check_account(arl))
     }
 
-    fn take_request_slot(&self) -> Result<(), RateLimited> {
+    /// Fetches the media of Track `track_id` and decrypts it, in memory
+    /// only (ADR 0001).
+    pub fn load_track(
+        &self,
+        session: &Session,
+        track_id: u64,
+    ) -> Result<impl Future<Output = Result<Vec<u8>, LoadError>> + Send + 'static, RateLimited>
+    {
+        // The track data and the media URL, plus the web player while the
+        // key has not been retrieved. The download itself is from the CDN.
+        let key_requests = usize::from(self.stream_keys.cached().is_none());
+        self.take_request_slots(2 + key_requests)?;
+        let key = self.stream_keys.resolve();
+        let track_token = self.private_api.track_token(session, track_id);
+        let media = self.media.clone();
+        let license_token = session.license_token.clone();
+        Ok(async move {
+            let key = key.await.map_err(LoadError::NoKey)?;
+            let track_token = track_token.await?;
+            let url = media.media_url(&license_token, &track_token).await?;
+            let encrypted = media.download(&url).await?;
+            Ok(decrypt_stream(track_id, &key, encrypted))
+        })
+    }
+
+    /// Takes `requests` slots at once, or none.
+    fn take_request_slots(&self, requests: usize) -> Result<(), RateLimited> {
         self.rate_limiter
             .lock()
             .expect("rate limiter lock poisoned")
-            .acquire(self.clock.now())
+            .acquire(self.clock.now(), requests)
             .map_err(|retry_after| RateLimited { retry_after })
     }
 }

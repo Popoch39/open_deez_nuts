@@ -5,6 +5,7 @@
 
 pub mod arl_store;
 pub mod clock;
+pub mod config;
 pub mod deezer;
 pub mod player;
 pub mod ui;

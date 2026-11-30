@@ -46,10 +46,12 @@ enum Focus {
 }
 
 /// Whether the popup used a key, or left it to the rest of the application.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyOutcome {
     Handled,
     Ignored,
+    /// The Listener chose this Track to play; the popup has closed.
+    Play(Track),
 }
 
 enum Results {
@@ -95,6 +97,14 @@ impl SearchPopup {
     pub fn handle_key(&mut self, key: KeyEvent, now: Instant) -> KeyOutcome {
         match (self.focus, key.code) {
             (_, KeyCode::Esc) => self.open = false,
+            (_, KeyCode::Enter) => {
+                if let Results::Loaded(tracks) = &self.results
+                    && let Some(track) = tracks.get(self.selected)
+                {
+                    self.open = false;
+                    return KeyOutcome::Play(track.clone());
+                }
+            }
             (Focus::Field, KeyCode::Tab) => self.focus = Focus::Results,
             (Focus::Results, KeyCode::Tab | KeyCode::Char('/')) => self.focus = Focus::Field,
             (_, KeyCode::Down) | (Focus::Results, KeyCode::Char('j')) => self.select_next(),

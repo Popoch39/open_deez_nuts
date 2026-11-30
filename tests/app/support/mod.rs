@@ -6,6 +6,7 @@
 mod audio;
 mod clock;
 mod deezer;
+mod media;
 mod temp_dir;
 
 use std::path::PathBuf;
@@ -13,7 +14,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use odn::arl_store::ArlStore;
-use odn::deezer::{Arl, Deezer};
+use odn::config::ConfigFile;
+use odn::deezer::{Arl, Deezer, KeyFingerprint, StreamKeys};
 use odn::player::Player;
 use odn::ui::{App, Services};
 use ratatui::Terminal;
@@ -23,7 +25,8 @@ use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
 pub use audio::MemorySink;
 pub use clock::ManualClock;
-pub use deezer::{FixtureServer, RecordedRequest, Upstream};
+pub use deezer::{FixtureServer, RecordedRequest, Upstream, read_fixture};
+pub use media::{CHANNELS, SAMPLE_RATE, SyntheticMedia, WebPlayerKey, synthetic_media};
 pub use temp_dir::TempDir;
 
 pub const DEFAULT_WIDTH: u16 = 100;
@@ -41,6 +44,9 @@ pub const PAID_ACCOUNT: &str = "private_api/account_paid.json";
 pub const FREE_ACCOUNT: &str = "private_api/account_free_derived.json";
 pub const REJECTED_ARL: &str = "private_api/account_rejected.json";
 
+/// The session cookie Deezer sets in answer to the account call.
+pub const SESSION_COOKIE: &str = "sid=FAKE_SID";
+
 /// How the application is started: what it finds on the machine and how
 /// Deezer answers its account call.
 pub struct Launch {
@@ -50,6 +56,9 @@ pub struct Launch {
     stored_arl: Option<&'static str>,
     environment_arl: Option<&'static str>,
     account: Option<&'static str>,
+    web_player_key: WebPlayerKey,
+    config_dir: TempDir,
+    config: Option<&'static str>,
 }
 
 impl Launch {
@@ -63,6 +72,32 @@ impl Launch {
             stored_arl: None,
             environment_arl: None,
             account: None,
+            web_player_key: WebPlayerKey::Test,
+            config_dir: TempDir::new(),
+            config: None,
+        }
+    }
+
+    /// Signed in with a stored ARL of a paid account, as [`Harness::launch`].
+    pub fn signed_in() -> Self {
+        Self::signed_out()
+            .stored_arl(TEST_ARL)
+            .account(PAID_ACCOUNT)
+    }
+
+    /// What the web player hands out as the stream key.
+    pub fn web_player_key(self, web_player_key: WebPlayerKey) -> Self {
+        Self {
+            web_player_key,
+            ..self
+        }
+    }
+
+    /// The configuration file holds `text`.
+    pub fn config(self, text: &'static str) -> Self {
+        Self {
+            config: Some(text),
+            ..self
         }
     }
 
@@ -106,8 +141,22 @@ impl Launch {
         let audio = MemorySink::new();
         let deezer = FixtureServer::start();
         if let Some(fixture) = self.account {
-            deezer.serve(Upstream::PrivateApi, "POST", ACCOUNT_CALL, fixture);
+            deezer.serve_with_cookie(
+                Upstream::PrivateApi,
+                "POST",
+                ACCOUNT_CALL,
+                fixture,
+                &format!("{SESSION_COOKIE}; path=/; domain=.deezer.com"),
+            );
         }
+        let config_file = ConfigFile::in_config_home(self.config_dir.path());
+        if let Some(text) = self.config {
+            let path = config_file.path();
+            std::fs::create_dir_all(path.parent().expect("the file is in a directory"))
+                .expect("the configuration directory is created");
+            std::fs::write(path, text).expect("the configuration is written");
+        }
+        let config = config_file.load().expect("a valid test configuration");
         let arl_store = ArlStore::in_data_home(self.data_dir.path());
         if let Some(arl) = self.stored_arl {
             arl_store
@@ -121,13 +170,23 @@ impl Launch {
             .expect("application runtime");
         let app = App::new(Services {
             clock: clock.clone(),
-            deezer: Deezer::new(deezer.endpoints(), clock.clone()),
+            deezer: Deezer::new(
+                deezer.endpoints(),
+                clock.clone(),
+                StreamKeys::new(
+                    Box::new(self.web_player_key),
+                    KeyFingerprint::from_hex(media::TEST_KEY_FINGERPRINT)
+                        .expect("a valid fingerprint"),
+                    config.decryption_key,
+                ),
+            ),
             player: Player::new(Box::new(audio.clone())),
             runtime: runtime.handle().clone(),
             arl_store,
             environment_arl: self
                 .environment_arl
                 .map(|arl| Arl::new(arl).expect("a well-formed test ARL")),
+            config_path: config_file.path().to_owned(),
         });
         let terminal = Terminal::new(TestBackend::new(self.width, self.height))
             .expect("the in-memory terminal cannot fail to open");
@@ -138,6 +197,7 @@ impl Launch {
             audio,
             deezer,
             data_dir: self.data_dir,
+            config_dir: self.config_dir,
             _runtime: runtime,
         };
         harness.settle();
@@ -156,6 +216,7 @@ pub struct Harness {
     audio: MemorySink,
     deezer: FixtureServer,
     data_dir: TempDir,
+    config_dir: TempDir,
     // Declared last so that the App, which spawns onto it, is dropped first.
     _runtime: tokio::runtime::Runtime,
 }
@@ -167,11 +228,7 @@ impl Harness {
     }
 
     pub fn launch_with_size(width: u16, height: u16) -> Self {
-        Launch::signed_out()
-            .size(width, height)
-            .stored_arl(TEST_ARL)
-            .account(PAID_ACCOUNT)
-            .start()
+        Launch::signed_in().size(width, height).start()
     }
 
     pub fn press(&mut self, code: KeyCode) {
@@ -232,6 +289,33 @@ impl Harness {
     /// Where the ARL is stored in this launch's data directory.
     pub fn arl_path(&self) -> PathBuf {
         ArlStore::in_data_home(self.data_dir.path())
+            .path()
+            .to_owned()
+    }
+
+    /// Every file in this launch's data and configuration directories.
+    pub fn files_on_disk(&self) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let mut directories = vec![
+            self.data_dir.path().to_owned(),
+            self.config_dir.path().to_owned(),
+        ];
+        while let Some(directory) = directories.pop() {
+            for entry in std::fs::read_dir(&directory).expect("a readable directory") {
+                let path = entry.expect("a readable entry").path();
+                if path.is_dir() {
+                    directories.push(path);
+                } else {
+                    files.push(path);
+                }
+            }
+        }
+        files
+    }
+
+    /// The configuration file of this launch.
+    pub fn config_path(&self) -> PathBuf {
+        ConfigFile::in_config_home(self.config_dir.path())
             .path()
             .to_owned()
     }

@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use odn::arl_store::{ARL_VARIABLE, ArlStore};
 use odn::clock::SystemClock;
-use odn::deezer::{Arl, Deezer, Endpoints};
-use odn::player::{DiscardingSink, Player};
+use odn::config::ConfigFile;
+use odn::deezer::{Arl, Deezer, Endpoints, KeyFingerprint, StreamKeys, WebPlayer};
+use odn::player::{Player, SoundCard};
 use odn::ui::{App, Services};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste};
@@ -43,17 +44,31 @@ fn main() -> ExitCode {
 }
 
 fn play() -> io::Result<()> {
+    let config_file = ConfigFile::default_location()?;
+    let config = config_file.load().map_err(|error| {
+        io::Error::other(format!(
+            "the configuration in {} is unusable: {error}",
+            config_file.path().display()
+        ))
+    })?;
     let runtime = tokio::runtime::Runtime::new()?;
     let clock = Arc::new(SystemClock);
+    let endpoints = Endpoints::production();
+    let stream_keys = StreamKeys::new(
+        Box::new(WebPlayer::new(&endpoints.private_api)),
+        KeyFingerprint::production(),
+        config.decryption_key,
+    );
     let app = App::new(Services {
         clock: clock.clone(),
-        deezer: Deezer::new(Endpoints::production(), clock),
-        player: Player::new(Box::new(DiscardingSink)),
+        deezer: Deezer::new(endpoints, clock, stream_keys),
+        player: Player::new(Box::new(SoundCard::new())),
         runtime: runtime.handle().clone(),
         arl_store: ArlStore::default_location()?,
         environment_arl: std::env::var(ARL_VARIABLE)
             .ok()
             .and_then(|text| Arl::new(&text)),
+        config_path: config_file.path().to_owned(),
     });
     // Also installs a panic hook that restores the terminal before the
     // panic message is printed.

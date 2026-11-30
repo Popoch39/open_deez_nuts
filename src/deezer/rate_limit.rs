@@ -22,9 +22,9 @@ impl RateLimiter {
         }
     }
 
-    /// Takes a slot for a request sent `now`, or says how long to wait for
-    /// one.
-    pub fn acquire(&mut self, now: Instant) -> Result<(), Duration> {
+    /// Takes slots for `requests` sent `now`, or says how long to wait for
+    /// them all to be free.
+    pub fn acquire(&mut self, now: Instant, requests: usize) -> Result<(), Duration> {
         while self
             .sent
             .front()
@@ -32,14 +32,14 @@ impl RateLimiter {
         {
             self.sent.pop_front();
         }
-        match self.sent.front() {
-            Some(&oldest) if self.sent.len() >= self.max_requests => {
-                Err(self.window - now.duration_since(oldest))
-            }
-            _ => {
-                self.sent.push_back(now);
-                Ok(())
-            }
+        let free = self.max_requests.saturating_sub(self.sent.len());
+        if requests <= free {
+            self.sent.extend(std::iter::repeat_n(now, requests));
+            return Ok(());
         }
+        // Enough slots are free once the oldest ones in the way have left
+        // the window.
+        let blocking = self.sent.get(requests - free - 1).copied().unwrap_or(now);
+        Err(self.window.saturating_sub(now.duration_since(blocking)))
     }
 }

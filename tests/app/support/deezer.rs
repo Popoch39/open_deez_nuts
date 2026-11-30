@@ -13,6 +13,8 @@ use tokio::sync::watch;
 /// Path prefixes under which the server stands in for each Deezer upstream.
 const PUBLIC_API_PREFIX: &str = "/public-api";
 const PRIVATE_API_PREFIX: &str = "/private-api";
+const MEDIA_PREFIX: &str = "/media";
+const CDN_PREFIX: &str = "/cdn";
 
 /// How long a release may take before the test gives up; only reached when
 /// the server is broken.
@@ -43,6 +45,10 @@ impl RecordedRequest {
 pub enum Upstream {
     PublicApi,
     PrivateApi,
+    /// Deezer's media service, which turns track tokens into media URLs.
+    Media,
+    /// The CDN the media URLs point to.
+    Cdn,
 }
 
 impl Upstream {
@@ -50,15 +56,24 @@ impl Upstream {
         match self {
             Self::PublicApi => PUBLIC_API_PREFIX,
             Self::PrivateApi => PRIVATE_API_PREFIX,
+            Self::Media => MEDIA_PREFIX,
+            Self::Cdn => CDN_PREFIX,
         }
     }
 }
 
 type Route = (Upstream, String, String);
 
+#[derive(Clone)]
+struct Response {
+    body: Vec<u8>,
+    /// Sent on top of the content type and length.
+    headers: Vec<(String, String)>,
+}
+
 #[derive(Default)]
 struct State {
-    routes: HashMap<Route, Vec<u8>>,
+    routes: HashMap<Route, Response>,
     requests: Vec<(Upstream, RecordedRequest)>,
     /// Routes whose responses wait until the test releases them.
     held_routes: HashSet<Route>,
@@ -116,26 +131,58 @@ impl FixtureServer {
         Endpoints {
             public_api: format!("http://{}{PUBLIC_API_PREFIX}", self.address),
             private_api: format!("http://{}{PRIVATE_API_PREFIX}", self.address),
+            media: format!("http://{}{MEDIA_PREFIX}", self.address),
         }
+    }
+
+    /// Where the CDN stands, to point recorded media URLs at.
+    pub fn cdn_url(&self) -> String {
+        format!("http://{}{CDN_PREFIX}", self.address)
     }
 
     /// Answers `method target` on `upstream` with the JSON body recorded in
     /// `tests/fixtures/deezer/<fixture>`.
     pub fn serve(&self, upstream: Upstream, method: &str, target: &str, fixture: &str) {
-        let path: PathBuf = [
-            env!("CARGO_MANIFEST_DIR"),
-            "tests",
-            "fixtures",
-            "deezer",
-            fixture,
-        ]
-        .iter()
-        .collect();
-        let body = std::fs::read(&path)
-            .unwrap_or_else(|error| panic!("cannot read fixture {}: {error}", path.display()));
+        self.serve_body(upstream, method, target, read_fixture(fixture));
+    }
+
+    /// Like [`Self::serve`], and the response also sets `cookie`.
+    pub fn serve_with_cookie(
+        &self,
+        upstream: Upstream,
+        method: &str,
+        target: &str,
+        fixture: &str,
+        cookie: &str,
+    ) {
+        self.insert_route(
+            upstream,
+            method,
+            target,
+            Response {
+                body: read_fixture(fixture),
+                headers: vec![("set-cookie".to_owned(), cookie.to_owned())],
+            },
+        );
+    }
+
+    /// Answers `method target` on `upstream` with `body` as it is.
+    pub fn serve_body(&self, upstream: Upstream, method: &str, target: &str, body: Vec<u8>) {
+        self.insert_route(
+            upstream,
+            method,
+            target,
+            Response {
+                body,
+                headers: Vec::new(),
+            },
+        );
+    }
+
+    fn insert_route(&self, upstream: Upstream, method: &str, target: &str, response: Response) {
         self.lock()
             .routes
-            .insert((upstream, method.to_owned(), target.to_owned()), body);
+            .insert((upstream, method.to_owned(), target.to_owned()), response);
     }
 
     /// Holds back the responses to `method target` on `upstream` until
@@ -180,6 +227,21 @@ impl FixtureServer {
     }
 }
 
+/// The bytes of `tests/fixtures/deezer/<fixture>`.
+pub fn read_fixture(fixture: &str) -> Vec<u8> {
+    let path: PathBuf = [
+        env!("CARGO_MANIFEST_DIR"),
+        "tests",
+        "fixtures",
+        "deezer",
+        fixture,
+    ]
+    .iter()
+    .collect();
+    std::fs::read(&path)
+        .unwrap_or_else(|error| panic!("cannot read fixture {}: {error}", path.display()))
+}
+
 impl Shared {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().expect("fixture server lock poisoned")
@@ -220,12 +282,22 @@ async fn serve(stream: TcpStream, shared: Arc<Shared>) {
     }
 
     let response = route(&shared, method, &full_target, headers, body).await;
-    let (status, body) = match response {
-        Some(body) => ("200 OK", body),
-        None => ("404 Not Found", b"{}".to_vec()),
+    let (status, Response { body, headers }) = match response {
+        Some(response) => ("200 OK", response),
+        None => (
+            "404 Not Found",
+            Response {
+                body: b"{}".to_vec(),
+                headers: Vec::new(),
+            },
+        ),
     };
+    let extra_headers: String = headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}\r\n"))
+        .collect();
     let head = format!(
-        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n{extra_headers}connection: close\r\n\r\n",
         body.len()
     );
     let mut stream = reader.into_inner();
@@ -240,14 +312,19 @@ async fn route(
     full_target: &str,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
-) -> Option<Vec<u8>> {
-    let (upstream, target) = [Upstream::PublicApi, Upstream::PrivateApi]
-        .into_iter()
-        .find_map(|upstream| {
-            full_target
-                .strip_prefix(upstream.prefix())
-                .map(|target| (upstream, target.to_owned()))
-        })?;
+) -> Option<Response> {
+    let (upstream, target) = [
+        Upstream::PublicApi,
+        Upstream::PrivateApi,
+        Upstream::Media,
+        Upstream::Cdn,
+    ]
+    .into_iter()
+    .find_map(|upstream| {
+        full_target
+            .strip_prefix(upstream.prefix())
+            .map(|target| (upstream, target.to_owned()))
+    })?;
     let route = (upstream, method.clone(), target.clone());
     // Subscribed before checking, so a release in between is not missed.
     let mut releases = shared.releases.subscribe();

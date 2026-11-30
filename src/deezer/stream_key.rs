@@ -2,6 +2,9 @@
 //! It is never in the repository: only its fingerprint is.
 
 use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 
 use sha2::{Digest, Sha256};
 
@@ -53,4 +56,187 @@ impl KeyFingerprint {
         }
         Some(Self(bytes))
     }
+}
+
+/// Where the stream key is retrieved from at runtime. Injected so that tests
+/// hand out a test key instead of fetching Deezer's web player.
+pub trait KeySource: Send + Sync {
+    /// The key as found, not yet checked against the fingerprint.
+    fn fetch(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>, KeySourceError>> + Send>>;
+}
+
+/// Why the key could not be retrieved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeySourceError(String);
+
+impl KeySourceError {
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self(reason.into())
+    }
+}
+
+impl fmt::Display for KeySourceError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// No usable stream key: neither the web player nor the configuration gave
+/// one matching the fingerprint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyError {
+    /// Why the key from the web player could not be used.
+    pub retrieval: String,
+    pub configured: ConfiguredKey,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfiguredKey {
+    Absent,
+    /// There is one, but it does not match the fingerprint either.
+    Mismatched,
+}
+
+/// The stream key, retrieved once and then kept in memory only.
+pub struct StreamKeys {
+    source: Arc<dyn KeySource>,
+    fingerprint: KeyFingerprint,
+    configured: Option<String>,
+    resolved: Arc<Mutex<Option<StreamKey>>>,
+}
+
+impl StreamKeys {
+    /// `configured` is the fallback key from the Listener's configuration.
+    pub fn new(
+        source: Box<dyn KeySource>,
+        fingerprint: KeyFingerprint,
+        configured: Option<String>,
+    ) -> Self {
+        Self {
+            source: Arc::from(source),
+            fingerprint,
+            configured,
+            resolved: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// The key, if it has already been retrieved.
+    pub(super) fn cached(&self) -> Option<StreamKey> {
+        self.resolved
+            .lock()
+            .expect("stream key lock poisoned")
+            .clone()
+    }
+
+    /// The web player's key, or else the configured one, whichever matches
+    /// the fingerprint first.
+    pub(super) fn resolve(
+        &self,
+    ) -> impl Future<Output = Result<StreamKey, KeyError>> + Send + 'static {
+        let cached = self.cached();
+        let fetch = cached.is_none().then(|| self.source.fetch());
+        let fingerprint = self.fingerprint.clone();
+        let configured = self.configured.clone();
+        let resolved = self.resolved.clone();
+        async move {
+            let Some(fetch) = fetch else {
+                return Ok(cached.expect("fetched only when nothing is cached"));
+            };
+            let retrieval = match fetch.await {
+                Ok(bytes) => StreamKey::verified(&bytes, &fingerprint).ok_or_else(|| {
+                    "the key found does not match the expected fingerprint".to_owned()
+                }),
+                Err(error) => Err(error.to_string()),
+            };
+            let key = match (retrieval, configured) {
+                (Ok(key), _) => key,
+                (Err(retrieval), None) => {
+                    return Err(KeyError {
+                        retrieval,
+                        configured: ConfiguredKey::Absent,
+                    });
+                }
+                (Err(retrieval), Some(configured)) => {
+                    StreamKey::verified(configured.as_bytes(), &fingerprint).ok_or(KeyError {
+                        retrieval,
+                        configured: ConfiguredKey::Mismatched,
+                    })?
+                }
+            };
+            *resolved.lock().expect("stream key lock poisoned") = Some(key.clone());
+            Ok(key)
+        }
+    }
+}
+
+/// Retrieves the key from Deezer's web player: a page links the player's
+/// script bundle, which holds the key as two byte arrays.
+pub struct WebPlayer {
+    http: reqwest::Client,
+    page_url: String,
+}
+
+impl WebPlayer {
+    /// `private_api` is the web player's base URL, as in `Endpoints`.
+    pub fn new(private_api: &str) -> Self {
+        Self {
+            http: reqwest::Client::new(),
+            page_url: format!("{private_api}/en/channels/explore"),
+        }
+    }
+}
+
+impl KeySource for WebPlayer {
+    fn fetch(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>, KeySourceError>> + Send>> {
+        let http = self.http.clone();
+        let page = self.http.get(&self.page_url);
+        Box::pin(async move {
+            let page = fetch_text(page).await?;
+            let bundle_url = bundle_url(&page)
+                .ok_or_else(|| KeySourceError::new("the web player's script was not found"))?;
+            let bundle = fetch_text(http.get(bundle_url)).await?;
+            key_from_bundle(&bundle).map(Vec::from).ok_or_else(|| {
+                KeySourceError::new("the key was not found in the web player's script")
+            })
+        })
+    }
+}
+
+async fn fetch_text(request: reqwest::RequestBuilder) -> Result<String, KeySourceError> {
+    let fetch = async { request.send().await?.error_for_status()?.text().await };
+    fetch
+        .await
+        .map_err(|error| KeySourceError::new(format!("the web player is unreachable: {error}")))
+}
+
+/// The URL of the web player's main script, `.../app-web.<hash>.js`.
+fn bundle_url(page: &str) -> Option<&str> {
+    page.split(['"', '\''])
+        .find(|quoted| quoted.contains("/app-web") && quoted.ends_with(".js"))
+}
+
+/// The key in the web player's script: two URL-encoded arrays of eight
+/// bytes, each reversed, then interleaved.
+pub fn key_from_bundle(bundle: &str) -> Option<[u8; 16]> {
+    let arrays: Vec<[u8; 8]> = bundle
+        .split("%5B")
+        .skip(1)
+        .filter_map(|after| byte_array(after.split("%5D").next()?))
+        .collect();
+    let [first, second] = arrays.as_slice() else {
+        return None;
+    };
+    Some(std::array::from_fn(|index| {
+        let source = if index % 2 == 0 { first } else { second };
+        source[7 - index / 2]
+    }))
+}
+
+/// `0x61%2C0x62...`: exactly eight bytes, or `None`.
+fn byte_array(text: &str) -> Option<[u8; 8]> {
+    let bytes: Vec<u8> = text
+        .split("%2C")
+        .map(|byte| u8::from_str_radix(byte.strip_prefix("0x")?, 16).ok())
+        .collect::<Option<_>>()?;
+    bytes.try_into().ok()
 }

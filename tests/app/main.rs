@@ -6,6 +6,7 @@ mod support;
 
 mod harness;
 mod playback_screen;
+mod playing;
 mod quitting;
 mod search;
 mod sign_in;

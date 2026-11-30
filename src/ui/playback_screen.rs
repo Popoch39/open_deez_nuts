@@ -1,13 +1,33 @@
 //! The main screen, built around what is playing.
 
+use std::time::Duration;
+
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Paragraph};
+use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
 
 use super::{icons, theme};
+use crate::deezer::Track;
+use crate::player::Progress;
 
-pub fn render(frame: &mut Frame, area: Rect) {
+/// What the screen shows about the Track that was last started.
+pub struct NowPlaying<'a> {
+    pub track: &'a Track,
+    pub state: State<'a>,
+}
+
+pub enum State<'a> {
+    Loading,
+    Playing(Progress),
+    /// Playback could not start or went on; why, for the Listener.
+    Failed(&'a str),
+}
+
+/// Columns kept clear on each side of the details and the progress bar.
+const MARGIN: u16 = 4;
+
+pub fn render(frame: &mut Frame, area: Rect, now_playing: Option<&NowPlaying<'_>>) {
     let accent = theme::DEFAULT_ACCENT;
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
@@ -19,14 +39,98 @@ pub fn render(frame: &mut Frame, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
+    let Some(now_playing) = now_playing else {
+        render_empty_state(frame, inner);
+        return;
+    };
+    let [details, _, state, _, progress] = Layout::vertical([
+        Constraint::Length(3),
+        Constraint::Length(1),
+        Constraint::Length(3),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .flex(Flex::Center)
+    .horizontal_margin(MARGIN)
+    .areas(inner);
+
+    let track = now_playing.track;
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::styled(track.title.as_str(), theme::title(accent)),
+            Line::raw(track.artist.as_str()),
+            Line::styled(track.album.as_str(), theme::dimmed()),
+        ])
+        .centered(),
+        details,
+    );
+    frame.render_widget(state_line(&now_playing.state), state);
+    match &now_playing.state {
+        State::Loading => render_progress(frame, progress, Duration::ZERO, Some(track.duration)),
+        State::Playing(playing) => render_progress(
+            frame,
+            progress,
+            playing.elapsed,
+            playing.total.or(Some(track.duration)),
+        ),
+        State::Failed(_) => {}
+    }
+}
+
+fn render_empty_state(frame: &mut Frame, area: Rect) {
     let [middle] = Layout::vertical([Constraint::Length(3)])
-        .flex(ratatui::layout::Flex::Center)
-        .areas(inner);
+        .flex(Flex::Center)
+        .areas(area);
     let empty_state = Paragraph::new(vec![
-        Line::styled(icons::MUSIC, theme::title(accent)),
+        Line::styled(icons::MUSIC, theme::title(theme::DEFAULT_ACCENT)),
         Line::default(),
         Line::styled("Nothing is playing", theme::dimmed()),
     ])
     .centered();
     frame.render_widget(empty_state, middle);
+}
+
+fn state_line<'a>(state: &State<'a>) -> Paragraph<'a> {
+    let line = match state {
+        State::Loading => Line::styled(format!("{} Loading…", icons::LOADING), theme::dimmed()),
+        State::Playing(Progress { paused: true, .. }) => Line::styled(
+            format!("{} Paused", icons::PAUSE),
+            theme::title(theme::DEFAULT_ACCENT),
+        ),
+        State::Playing(_) => Line::styled(format!("{} Playing", icons::PLAY), theme::dimmed()),
+        State::Failed(message) => Line::styled(
+            format!("{} {message}", icons::WARNING),
+            theme::title(theme::RED),
+        ),
+    };
+    Paragraph::new(line).centered().wrap(Wrap { trim: true })
+}
+
+/// `0:42 ━━━━━━━──────────── 3:46`
+fn render_progress(frame: &mut Frame, area: Rect, elapsed: Duration, total: Option<Duration>) {
+    let elapsed_text = format_duration(elapsed);
+    let total_text = total.map_or_else(|| "-:--".to_owned(), format_duration);
+    let bar_width = usize::from(area.width)
+        .saturating_sub(elapsed_text.chars().count() + total_text.chars().count() + 2);
+    let ratio = match total {
+        Some(total) if !total.is_zero() => (elapsed.as_secs_f64() / total.as_secs_f64()).min(1.0),
+        _ => 0.0,
+    };
+    let filled = (ratio * bar_width as f64).round() as usize;
+    frame.render_widget(
+        Line::from(vec![
+            Span::raw(elapsed_text),
+            Span::raw(" "),
+            Span::styled("━".repeat(filled), theme::title(theme::DEFAULT_ACCENT)),
+            Span::styled("─".repeat(bar_width - filled), theme::border()),
+            Span::raw(" "),
+            Span::raw(total_text),
+        ]),
+        area,
+    );
+}
+
+fn format_duration(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    format!("{}:{:02}", seconds / 60, seconds % 60)
 }

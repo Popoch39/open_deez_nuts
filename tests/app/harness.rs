@@ -69,8 +69,12 @@ fn the_memory_sink_captures_what_the_player_outputs() {
     let sink = MemorySink::new();
     let mut output = sink.clone();
 
-    output.play(&[0.25, -0.25]);
-    output.play(&[0.5]);
+    output
+        .play(&[0.25, -0.25])
+        .expect("the memory sink accepts samples");
+    output
+        .play(&[0.5])
+        .expect("the memory sink accepts samples");
 
     assert_eq!(sink.samples(), vec![0.25, -0.25, 0.5]);
     assert!(!sink.is_stopped());

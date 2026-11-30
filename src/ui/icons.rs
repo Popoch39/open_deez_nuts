@@ -5,3 +5,7 @@ pub const MUSIC: &str = "\u{f001}";
 pub const KEYBOARD: &str = "\u{f11c}";
 pub const SEARCH: &str = "\u{f002}";
 pub const KEY: &str = "\u{f084}";
+pub const PLAY: &str = "\u{f04b}";
+pub const PAUSE: &str = "\u{f04c}";
+pub const LOADING: &str = "\u{f254}";
+pub const WARNING: &str = "\u{f071}";
