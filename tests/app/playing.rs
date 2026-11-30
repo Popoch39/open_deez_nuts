@@ -8,12 +8,12 @@ use crate::support::{
 };
 
 /// The first Track of `search_track.json`.
-const TRACK_ID: u64 = 3135556;
+pub(crate) const TRACK_ID: u64 = 3135556;
 const TRACK_SECONDS: usize = 5;
 
 const LIST_DATA_CALL: &str =
     "/ajax/gw-light.php?method=song.getListData&input=3&api_version=1.0&api_token=FAKE_API_TOKEN";
-const MEDIA_URL_CALL: &str = "/v1/get_url";
+pub(crate) const MEDIA_URL_CALL: &str = "/v1/get_url";
 /// Where the recorded media URL points, on the CDN.
 const MEDIA_FILE: &str = "/media/1/FAKE_PATH?FAKE_QUERY";
 /// The host of the recorded media URL.
@@ -28,6 +28,19 @@ const PAUSE: Duration = Duration::from_secs(1);
 /// Serves everything a search for "daft punk" and playing its first Track
 /// need, with `get_url` answered by `media_urls`.
 fn serve_track_with(harness: &Harness, media_urls: &str) -> SyntheticMedia {
+    serve_media(
+        harness,
+        media_urls,
+        synthetic_media(TRACK_ID, TRACK_SECONDS),
+    )
+}
+
+/// Same as [`serve_track_with`], with `media` on the CDN.
+pub(crate) fn serve_media(
+    harness: &Harness,
+    media_urls: &str,
+    media: SyntheticMedia,
+) -> SyntheticMedia {
     let deezer = harness.deezer();
     deezer.serve(
         Upstream::PublicApi,
@@ -49,7 +62,6 @@ fn serve_track_with(harness: &Harness, media_urls: &str) -> SyntheticMedia {
             .replace(RECORDED_CDN, &deezer.cdn_url())
             .into_bytes(),
     );
-    let media = synthetic_media(TRACK_ID, TRACK_SECONDS);
     deezer.serve_body(Upstream::Cdn, "GET", MEDIA_FILE, media.encrypted.clone());
     media
 }
@@ -63,7 +75,7 @@ fn serve_track(harness: &Harness) -> SyntheticMedia {
 }
 
 /// Searches, then presses Enter on the first result.
-fn play_first_result(harness: &mut Harness) {
+pub(crate) fn play_first_result(harness: &mut Harness) {
     for character in "daft punk".chars() {
         harness.press(KeyCode::Char(character));
     }
