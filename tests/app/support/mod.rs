@@ -8,8 +8,9 @@ mod clock;
 mod deezer;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use odn::deezer::Deezer;
 use odn::player::Player;
 use odn::ui::{App, Services};
 use ratatui::Terminal;
@@ -24,12 +25,18 @@ pub use deezer::{FixtureServer, RecordedRequest, Upstream};
 pub const DEFAULT_WIDTH: u16 = 100;
 pub const DEFAULT_HEIGHT: u16 = 30;
 
+/// How long the application may take to settle before a test gives up on
+/// it; only reached when something is broken.
+const SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub struct Harness {
     app: App,
     terminal: Terminal<TestBackend>,
     clock: Arc<ManualClock>,
     audio: MemorySink,
     deezer: FixtureServer,
+    // Declared last so that the App, which spawns onto it, is dropped first.
+    _runtime: tokio::runtime::Runtime,
 }
 
 impl Harness {
@@ -41,10 +48,16 @@ impl Harness {
         let clock = Arc::new(ManualClock::new());
         let audio = MemorySink::new();
         let deezer = FixtureServer::start();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("application runtime");
         let app = App::new(Services {
             clock: clock.clone(),
-            deezer: deezer.endpoints(),
+            deezer: Deezer::new(deezer.endpoints()),
             player: Player::new(Box::new(audio.clone())),
+            runtime: runtime.handle().clone(),
         });
         let terminal = Terminal::new(TestBackend::new(width, height))
             .expect("the in-memory terminal cannot fail to open");
@@ -54,8 +67,9 @@ impl Harness {
             clock,
             audio,
             deezer,
+            _runtime: runtime,
         };
-        harness.render();
+        harness.settle();
         harness
     }
 
@@ -66,12 +80,12 @@ impl Harness {
     pub fn press_with(&mut self, code: KeyCode, modifiers: KeyModifiers) {
         self.app
             .handle_event(Event::Key(KeyEvent::new(code, modifiers)));
-        self.render();
+        self.settle();
     }
 
     pub fn advance(&mut self, by: Duration) {
         self.clock.advance(by);
-        self.render();
+        self.settle();
     }
 
     pub fn resize(&mut self, width: u16, height: u16) {
@@ -106,6 +120,27 @@ impl Harness {
 
     pub fn deezer(&self) -> &FixtureServer {
         &self.deezer
+    }
+
+    /// Lets the application finish all the work it can, then renders. Every
+    /// request it has sent must have been answered and applied, except those
+    /// the fixture server is holding back on purpose.
+    fn settle(&mut self) {
+        let deadline = Instant::now() + SETTLE_TIMEOUT;
+        loop {
+            self.app.update();
+            if self.app.in_flight_requests() == self.deezer.held_requests() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the application did not settle: {} requests in flight, {} held",
+                self.app.in_flight_requests(),
+                self.deezer.held_requests()
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.render();
     }
 
     fn render(&mut self) {

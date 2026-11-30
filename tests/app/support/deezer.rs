@@ -1,16 +1,22 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use odn::deezer::Endpoints;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
+use tokio::sync::watch;
 
 /// Path prefixes under which the server stands in for each Deezer upstream.
 const PUBLIC_API_PREFIX: &str = "/public-api";
 const PRIVATE_API_PREFIX: &str = "/private-api";
+
+/// How long a release may take before the test gives up; only reached when
+/// the server is broken.
+const RELEASE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A request as it reached the server, so tests can assert on what was sent
 /// to Deezer (a Listen report, for instance).
@@ -43,6 +49,17 @@ type Route = (Upstream, String, String);
 struct State {
     routes: HashMap<Route, Vec<u8>>,
     requests: Vec<(Upstream, RecordedRequest)>,
+    /// Routes whose responses wait until the test releases them.
+    held_routes: HashSet<Route>,
+    /// The route of each request received on a held route and not answered
+    /// yet.
+    held_requests: Vec<Route>,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    /// Signalled whenever a route is released.
+    releases: watch::Sender<()>,
 }
 
 /// A local HTTP server that replays recorded Deezer responses from
@@ -50,7 +67,7 @@ struct State {
 /// Unknown routes answer 404, so nothing ever falls through to Deezer.
 pub struct FixtureServer {
     address: SocketAddr,
-    state: Arc<Mutex<State>>,
+    shared: Arc<Shared>,
     // Owns the server task; dropping the harness stops the server.
     _runtime: Runtime,
 }
@@ -66,16 +83,19 @@ impl FixtureServer {
             .block_on(TcpListener::bind("127.0.0.1:0"))
             .expect("fixture server bind");
         let address = listener.local_addr().expect("fixture server address");
-        let state = Arc::new(Mutex::new(State::default()));
-        let shared = state.clone();
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State::default()),
+            releases: watch::Sender::new(()),
+        });
+        let server = shared.clone();
         runtime.spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(serve(stream, shared.clone()));
+                tokio::spawn(serve(stream, server.clone()));
             }
         });
         Self {
             address,
-            state,
+            shared,
             _runtime: runtime,
         }
     }
@@ -107,6 +127,33 @@ impl FixtureServer {
             .insert((upstream, method.to_owned(), target.to_owned()), body);
     }
 
+    /// Holds back the responses to `method target` on `upstream` until
+    /// [`Self::release`], to deliver them after later ones.
+    pub fn hold(&self, upstream: Upstream, method: &str, target: &str) {
+        self.lock()
+            .held_routes
+            .insert((upstream, method.to_owned(), target.to_owned()));
+    }
+
+    /// Sends the responses held back on `method target`, and answers that
+    /// route at once from now on. Returns once they are on their way, so
+    /// that the harness then waits for the application to receive them.
+    pub fn release(&self, upstream: Upstream, method: &str, target: &str) {
+        let route = (upstream, method.to_owned(), target.to_owned());
+        self.lock().held_routes.remove(&route);
+        self.shared.releases.send_replace(());
+        let deadline = Instant::now() + RELEASE_TIMEOUT;
+        while self.lock().held_requests.contains(&route) {
+            assert!(Instant::now() < deadline, "held responses were not sent");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Requests received and held back, not answered yet.
+    pub fn held_requests(&self) -> usize {
+        self.lock().held_requests.len()
+    }
+
     /// Every request received by `upstream`, oldest first.
     pub fn requests(&self, upstream: Upstream) -> Vec<RecordedRequest> {
         self.lock()
@@ -118,11 +165,17 @@ impl FixtureServer {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.shared.lock()
+    }
+}
+
+impl Shared {
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().expect("fixture server lock poisoned")
     }
 }
 
-async fn serve(stream: TcpStream, state: Arc<Mutex<State>>) {
+async fn serve(stream: TcpStream, shared: Arc<Shared>) {
     let mut reader = BufReader::new(stream);
     let mut request_line = String::new();
     if reader.read_line(&mut request_line).await.is_err() {
@@ -152,7 +205,7 @@ async fn serve(stream: TcpStream, state: Arc<Mutex<State>>) {
         return;
     }
 
-    let response = route(&state, method, &full_target, body);
+    let response = route(&shared, method, &full_target, body).await;
     let (status, body) = match response {
         Some(body) => ("200 OK", body),
         None => ("404 Not Found", b"{}".to_vec()),
@@ -167,8 +220,8 @@ async fn serve(stream: TcpStream, state: Arc<Mutex<State>>) {
     let _ = stream.write_all(&body).await;
 }
 
-fn route(
-    state: &Mutex<State>,
+async fn route(
+    shared: &Shared,
     method: String,
     full_target: &str,
     body: Vec<u8>,
@@ -180,18 +233,35 @@ fn route(
                 .strip_prefix(upstream.prefix())
                 .map(|target| (upstream, target.to_owned()))
         })?;
-    let mut state = state.lock().expect("fixture server lock poisoned");
-    let response = state
-        .routes
-        .get(&(upstream, method.clone(), target.clone()))
-        .cloned();
-    state.requests.push((
-        upstream,
-        RecordedRequest {
-            method,
-            target,
-            body,
-        },
-    ));
-    response
+    let route = (upstream, method.clone(), target.clone());
+    // Subscribed before checking, so a release in between is not missed.
+    let mut releases = shared.releases.subscribe();
+    let held = {
+        let mut state = shared.lock();
+        state.requests.push((
+            upstream,
+            RecordedRequest {
+                method,
+                target,
+                body,
+            },
+        ));
+        let held = state.held_routes.contains(&route);
+        if held {
+            state.held_requests.push(route.clone());
+        }
+        held
+    };
+    if held {
+        while shared.lock().held_routes.contains(&route) {
+            if releases.changed().await.is_err() {
+                break;
+            }
+        }
+        let mut state = shared.lock();
+        if let Some(index) = state.held_requests.iter().position(|held| *held == route) {
+            state.held_requests.swap_remove(index);
+        }
+    }
+    shared.lock().routes.get(&route).cloned()
 }

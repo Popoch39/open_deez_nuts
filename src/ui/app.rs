@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -6,18 +7,27 @@ use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
-use super::search_popup::SearchPopup;
+use super::search_popup::{SearchId, SearchPopup};
 use super::{footer, playback_screen, theme};
 use crate::clock::Clock;
-use crate::deezer::Endpoints;
+use crate::deezer::{self, Deezer, Track};
 use crate::player::Player;
 
 /// Everything the application talks to outside itself. The binary wires the
 /// real ones; the test harness swaps in fixtures.
 pub struct Services {
     pub clock: Arc<dyn Clock>,
-    pub deezer: Endpoints,
+    pub deezer: Deezer,
     pub player: Player,
+    /// Runs the requests to Deezer, so that the interface never waits on
+    /// the network.
+    pub runtime: tokio::runtime::Handle,
+}
+
+/// Work finished in the background, waiting to be applied to the
+/// interface.
+enum Completion {
+    Search(SearchId, Result<Vec<Track>, deezer::Error>),
 }
 
 /// Below this, the playback screen cannot be laid out without overlapping.
@@ -27,6 +37,8 @@ const MIN_HEIGHT: u16 = 16;
 pub struct App {
     services: Services,
     search: SearchPopup,
+    completions: (Sender<Completion>, Receiver<Completion>),
+    in_flight_requests: usize,
     quit: bool,
 }
 
@@ -35,6 +47,8 @@ impl App {
         Self {
             services,
             search: SearchPopup::new(),
+            completions: channel(),
+            in_flight_requests: 0,
             quit: false,
         }
     }
@@ -53,7 +67,7 @@ impl App {
         if key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL {
             self.quit();
         } else if self.search.is_open() {
-            self.search.handle_key(key);
+            self.search.handle_key(key, self.services.clock.now());
         } else if key.modifiers.is_empty() {
             match key.code {
                 KeyCode::Char('q') => self.quit(),
@@ -61,6 +75,38 @@ impl App {
                 _ => {}
             }
         }
+    }
+
+    /// Applies the background work that has finished and starts the work
+    /// that has become due. Called on every frame.
+    pub fn update(&mut self) {
+        while let Ok(completion) = self.completions.1.try_recv() {
+            self.in_flight_requests -= 1;
+            match completion {
+                Completion::Search(search, result) => self.search.receive(search, result),
+            }
+        }
+        let now = self.services.clock.now();
+        if let Some(query) = self.search.due_search(now) {
+            let request = self.services.deezer.search_tracks(query);
+            let search = self.search.search_sent();
+            self.spawn(async move { Completion::Search(search, request.await) });
+        }
+    }
+
+    /// Requests sent to Deezer whose response has not been applied yet.
+    pub fn in_flight_requests(&self) -> usize {
+        self.in_flight_requests
+    }
+
+    fn spawn(&mut self, work: impl Future<Output = Completion> + Send + 'static) {
+        let completions = self.completions.0.clone();
+        self.in_flight_requests += 1;
+        self.services.runtime.spawn(async move {
+            // The receiver only goes away with the App, when nobody is left
+            // to show the result to.
+            let _ = completions.send(work.await);
+        });
     }
 
     fn quit(&mut self) {

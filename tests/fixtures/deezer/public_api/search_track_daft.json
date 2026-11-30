@@ -1,0 +1,71 @@
+{
+  "data": [
+    {
+      "id": 3129407,
+      "readable": true,
+      "title": "Around the World",
+      "title_short": "Around the World",
+      "duration": 429,
+      "rank": 850000,
+      "explicit_lyrics": false,
+      "preview": "",
+      "artist": {
+        "id": 27,
+        "name": "Daft Punk",
+        "type": "artist"
+      },
+      "album": {
+        "id": 302121,
+        "title": "Homework",
+        "cover_medium": "",
+        "type": "album"
+      },
+      "type": "track"
+    },
+    {
+      "id": 3135553,
+      "readable": true,
+      "title": "Harder, Better, Faster, Stronger",
+      "title_short": "Harder, Better, Faster, Stronger",
+      "duration": 224,
+      "rank": 880000,
+      "explicit_lyrics": false,
+      "preview": "",
+      "artist": {
+        "id": 27,
+        "name": "Daft Punk",
+        "type": "artist"
+      },
+      "album": {
+        "id": 302127,
+        "title": "Discovery",
+        "cover_medium": "",
+        "type": "album"
+      },
+      "type": "track"
+    },
+    {
+      "id": 67238735,
+      "readable": true,
+      "title": "Get Lucky",
+      "title_short": "Get Lucky",
+      "duration": 369,
+      "rank": 870000,
+      "explicit_lyrics": false,
+      "preview": "",
+      "artist": {
+        "id": 27,
+        "name": "Daft Punk",
+        "type": "artist"
+      },
+      "album": {
+        "id": 6575789,
+        "title": "Random Access Memories",
+        "cover_medium": "",
+        "type": "album"
+      },
+      "type": "track"
+    }
+  ],
+  "total": 3
+}
