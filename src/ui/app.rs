@@ -133,10 +133,13 @@ impl App {
         let [main, footer_area] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
         playback_screen::render(frame, main);
-        if self.search.is_open() {
+        let key_hints = if self.search.is_open() {
             self.search.render(frame, main);
-        }
-        footer::render(frame, footer_area, &footer::playback_keys());
+            self.search.key_hints()
+        } else {
+            footer::playback_keys()
+        };
+        footer::render(frame, footer_area, &key_hints);
     }
 }
 

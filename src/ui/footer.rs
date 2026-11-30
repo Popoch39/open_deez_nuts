@@ -12,10 +12,55 @@ pub struct KeyHint {
 }
 
 pub fn playback_keys() -> Vec<KeyHint> {
-    vec![KeyHint {
-        key: "q",
-        action: "Quit",
-    }]
+    vec![
+        KeyHint {
+            key: "/",
+            action: "Search",
+        },
+        KeyHint {
+            key: "q",
+            action: "Quit",
+        },
+    ]
+}
+
+/// No single letters: while the field has focus they are text.
+pub fn search_field_keys() -> Vec<KeyHint> {
+    vec![
+        KeyHint {
+            key: "↑↓",
+            action: "Select",
+        },
+        KeyHint {
+            key: "Tab",
+            action: "Results",
+        },
+        KeyHint {
+            key: "Esc",
+            action: "Close",
+        },
+    ]
+}
+
+pub fn search_results_keys() -> Vec<KeyHint> {
+    vec![
+        KeyHint {
+            key: "↑↓/jk",
+            action: "Select",
+        },
+        KeyHint {
+            key: "Tab",
+            action: "Search",
+        },
+        KeyHint {
+            key: "Esc",
+            action: "Close",
+        },
+        KeyHint {
+            key: "q",
+            action: "Quit",
+        },
+    ]
 }
 
 pub fn render(frame: &mut Frame, area: Rect, hints: &[KeyHint]) {

@@ -8,6 +8,7 @@ use ratatui::layout::{Constraint, Flex, Layout, Position, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 
+use super::footer::{self, KeyHint};
 use super::{icons, theme};
 use crate::deezer::{self, Track};
 
@@ -81,6 +82,14 @@ impl SearchPopup {
     pub fn open(&mut self) {
         self.open = true;
         self.focus = Focus::Field;
+    }
+
+    /// The keys available in the part of the popup that has focus.
+    pub fn key_hints(&self) -> Vec<KeyHint> {
+        match self.focus {
+            Focus::Field => footer::search_field_keys(),
+            Focus::Results => footer::search_results_keys(),
+        }
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, now: Instant) -> KeyOutcome {

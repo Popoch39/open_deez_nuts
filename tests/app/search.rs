@@ -7,6 +7,9 @@ use crate::support::{Harness, Upstream};
 
 const TOKYO_NIGHT_COMMENT: Color = Color::Rgb(0x56, 0x5f, 0x89);
 
+/// The title of the search popup's border.
+const POPUP_TITLE: &str = "\u{f002} Search";
+
 /// What skeleton placeholders are drawn with.
 const SKELETON: &str = "▒▒▒▒";
 
@@ -84,7 +87,7 @@ fn type_text(harness: &mut Harness, text: &str) {
 #[test]
 fn the_search_popup_is_open_with_focus_in_the_field_at_launch() {
     let mut harness = Harness::launch();
-    assert!(harness.screen().contains("Search"), "{}", harness.screen());
+    assert!(harness.screen().contains(POPUP_TITLE), "{}", harness.screen());
 
     type_text(&mut harness, "daft");
 
@@ -249,18 +252,60 @@ fn outside_the_field_arrow_keys_and_vim_keys_both_navigate() {
     assert!(harness.screen().contains("daft punk"));
 }
 
+fn footer(harness: &Harness) -> String {
+    harness.screen().lines().last().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn the_footer_lists_the_keys_for_the_current_context() {
+    let mut harness = Harness::launch();
+    let in_the_field = footer(&harness);
+    assert!(in_the_field.contains("↑↓ Select"), "{in_the_field}");
+    assert!(in_the_field.contains("Tab Results"), "{in_the_field}");
+    assert!(in_the_field.contains("Esc Close"), "{in_the_field}");
+    assert!(!in_the_field.contains("q Quit"), "{in_the_field}");
+
+    harness.press(KeyCode::Tab);
+    let in_the_results = footer(&harness);
+    assert!(in_the_results.contains("↑↓/jk Select"), "{in_the_results}");
+    assert!(in_the_results.contains("Tab Search"), "{in_the_results}");
+    assert!(in_the_results.contains("Esc Close"), "{in_the_results}");
+    assert!(in_the_results.contains("q Quit"), "{in_the_results}");
+
+    harness.press(KeyCode::Esc);
+    let on_the_playback_screen = footer(&harness);
+    assert!(
+        on_the_playback_screen.contains("/ Search"),
+        "{on_the_playback_screen}"
+    );
+    assert!(
+        on_the_playback_screen.contains("q Quit"),
+        "{on_the_playback_screen}"
+    );
+}
+
+#[test]
+fn outside_the_field_q_quits() {
+    let mut harness = Harness::launch();
+
+    harness.press(KeyCode::Tab);
+    harness.press(KeyCode::Char('q'));
+
+    assert!(harness.has_quit());
+}
+
 #[test]
 fn escape_closes_the_search_popup_and_slash_reopens_it() {
     let mut harness = Harness::launch();
 
     harness.press(KeyCode::Esc);
     let screen = harness.screen();
-    assert!(!screen.contains("Search"), "{screen}");
+    assert!(!screen.contains(POPUP_TITLE), "{screen}");
     assert!(screen.contains("Nothing is playing"), "{screen}");
 
     harness.press(KeyCode::Char('/'));
     type_text(&mut harness, "daft");
     let screen = harness.screen();
-    assert!(screen.contains("Search"), "{screen}");
+    assert!(screen.contains(POPUP_TITLE), "{screen}");
     assert!(screen.contains("daft"), "{screen}");
 }
