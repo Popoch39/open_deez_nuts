@@ -11,16 +11,27 @@ pub struct KeyHint {
     pub action: &'static str,
 }
 
-/// `playing`: whether there is a Track to pause.
+/// `playing`: whether there is a Track to pause and seek in.
 pub fn playback_keys(playing: bool) -> Vec<KeyHint> {
-    let pause = KeyHint {
-        key: "Space",
-        action: "Pause",
-    };
+    let playing_keys = [
+        KeyHint {
+            key: "Space",
+            action: "Pause",
+        },
+        KeyHint {
+            key: "←→",
+            action: "Seek",
+        },
+    ];
     playing
-        .then_some(pause)
+        .then_some(playing_keys)
         .into_iter()
+        .flatten()
         .chain([
+            KeyHint {
+                key: "+/-",
+                action: "Volume",
+            },
             KeyHint {
                 key: "/",
                 action: "Search",

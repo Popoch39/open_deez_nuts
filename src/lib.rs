@@ -6,6 +6,8 @@
 pub mod arl_store;
 pub mod clock;
 pub mod config;
+pub mod data_home;
 pub mod deezer;
 pub mod player;
 pub mod ui;
+pub mod volume_store;

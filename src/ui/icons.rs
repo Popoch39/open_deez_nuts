@@ -9,3 +9,4 @@ pub const PLAY: &str = "\u{f04b}";
 pub const PAUSE: &str = "\u{f04c}";
 pub const LOADING: &str = "\u{f254}";
 pub const WARNING: &str = "\u{f071}";
+pub const VOLUME: &str = "\u{f028}";

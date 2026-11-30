@@ -1,9 +1,11 @@
 use std::time::Duration;
 
-use ratatui::crossterm::event::KeyCode;
+use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
 use crate::playing::{MEDIA_FILE, TRACK_ID, play_first_result, serve_track};
-use crate::support::{CHANNELS, Harness, SAMPLE_RATE, SyntheticMedia, Upstream, synthetic_media};
+use crate::support::{
+    CHANNELS, Harness, Launch, SAMPLE_RATE, SyntheticMedia, TempDir, Upstream, synthetic_media,
+};
 
 const TRACK_SECONDS: usize = 20;
 /// What the elapsed part of the progress bar is drawn with.
@@ -155,4 +157,153 @@ fn seeking_while_paused_stays_paused() {
 
     assert!(harness.screen().contains("0:06"), "{}", harness.screen());
     assert_heard_from(&harness, &media, Duration::from_secs(5));
+}
+
+/// `media` from `position` on, as heard at `gain`.
+fn assert_heard_from_at(harness: &Harness, media: &SyntheticMedia, position: Duration, gain: f32) {
+    let heard = harness.audio().samples();
+    assert!(!heard.is_empty(), "{}", harness.screen());
+    let start = sample_at(position);
+    let expected: Vec<f32> = media.samples[start..start + heard.len()]
+        .iter()
+        .map(|sample| sample * gain)
+        .collect();
+    assert_eq!(heard, expected);
+}
+
+fn footer(harness: &Harness) -> String {
+    harness
+        .screen()
+        .lines()
+        .last()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn press_times(harness: &mut Harness, key: KeyCode, times: usize) {
+    for _ in 0..times {
+        harness.press(key);
+    }
+}
+
+#[test]
+fn minus_lowers_the_volume_of_what_is_heard_at_once() {
+    let mut harness = Harness::launch();
+    let media = serve_long_track(&harness);
+    play_first_result(&mut harness);
+    harness.advance(Duration::from_secs(2));
+
+    press_times(&mut harness, KeyCode::Char('-'), 10);
+
+    let screen = harness.screen();
+    assert!(screen.contains("50%"), "{screen}");
+    // Half way down the scale is an eighth of the amplitude: loudness is
+    // heard on a curve, not in a straight line.
+    assert_heard_from_at(&harness, &media, Duration::from_secs(2), 0.125);
+}
+
+#[test]
+fn plus_raises_the_volume_up_to_full() {
+    let mut harness = Harness::launch();
+    let media = serve_long_track(&harness);
+    play_first_result(&mut harness);
+    press_times(&mut harness, KeyCode::Char('-'), 4);
+    assert!(harness.screen().contains("80%"), "{}", harness.screen());
+
+    press_times(&mut harness, KeyCode::Char('+'), 6);
+
+    let screen = harness.screen();
+    assert!(screen.contains("100%"), "{screen}");
+    assert_heard_from_at(&harness, &media, Duration::ZERO, 1.0);
+}
+
+#[test]
+fn the_volume_goes_down_to_silence_and_no_further() {
+    let mut harness = Harness::launch();
+    serve_long_track(&harness);
+    play_first_result(&mut harness);
+
+    press_times(&mut harness, KeyCode::Char('-'), 25);
+    harness.advance(Duration::from_secs(1));
+
+    let screen = harness.screen();
+    assert!(screen.contains(" 0%"), "{screen}");
+    let heard = harness.audio().samples();
+    assert!(!heard.is_empty());
+    assert!(heard.iter().all(|&sample| sample == 0.0));
+}
+
+#[test]
+fn the_volume_shows_and_changes_while_nothing_plays() {
+    let mut harness = Harness::launch();
+    harness.press(KeyCode::Esc);
+    assert!(harness.screen().contains("100%"), "{}", harness.screen());
+
+    harness.press(KeyCode::Char('-'));
+
+    let screen = harness.screen();
+    assert!(screen.contains("Nothing is playing"), "{screen}");
+    assert!(screen.contains("95%"), "{screen}");
+}
+
+#[test]
+fn the_volume_is_remembered_between_launches() {
+    let mut harness = Harness::launch();
+    harness.press(KeyCode::Esc);
+    press_times(&mut harness, KeyCode::Char('-'), 10);
+
+    let mut harness = Launch::signed_in().data_dir(harness.close()).start();
+    let media = serve_long_track(&harness);
+    play_first_result(&mut harness);
+
+    let screen = harness.screen();
+    assert!(screen.contains("50%"), "{screen}");
+    assert_heard_from_at(&harness, &media, Duration::ZERO, 0.125);
+}
+
+#[test]
+fn a_volume_that_cannot_be_remembered_says_so() {
+    let data_dir = TempDir::new();
+    // A directory where the volume should be stored makes it unusable.
+    std::fs::create_dir_all(data_dir.path().join("odn").join("volume"))
+        .expect("the blocking directory is created");
+    let mut harness = Launch::signed_in().data_dir(data_dir).size(160, 30).start();
+    harness.press(KeyCode::Esc);
+    let screen = harness.screen();
+    assert!(screen.contains("100%"), "{screen}");
+    assert!(screen.contains("could not read"), "{screen}");
+
+    harness.press(KeyCode::Char('-'));
+
+    let screen = harness.screen();
+    assert!(screen.contains("95%"), "{screen}");
+    assert!(screen.contains("not remembered"), "{screen}");
+}
+
+#[test]
+fn plus_typed_with_shift_raises_the_volume() {
+    let mut harness = Harness::launch();
+    harness.press(KeyCode::Esc);
+    press_times(&mut harness, KeyCode::Char('-'), 2);
+
+    harness.press_with(KeyCode::Char('+'), KeyModifiers::SHIFT);
+
+    assert!(harness.screen().contains("95%"), "{}", harness.screen());
+}
+
+#[test]
+fn the_footer_offers_seeking_and_the_volume() {
+    let mut harness = Harness::launch();
+    harness.press(KeyCode::Esc);
+    let idle = footer(&harness);
+    assert!(idle.contains("+/- Volume"), "{idle}");
+    assert!(!idle.contains("Seek"), "{idle}");
+
+    serve_long_track(&harness);
+    harness.press(KeyCode::Char('/'));
+    play_first_result(&mut harness);
+
+    let playing = footer(&harness);
+    assert!(playing.contains("←→ Seek"), "{playing}");
+    assert!(playing.contains("+/- Volume"), "{playing}");
 }
