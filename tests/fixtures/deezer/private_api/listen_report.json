@@ -1,0 +1,31 @@
+{
+  "request": {
+    "params": {
+      "ctxt": {
+        "id": "daft punk harder better faster stronger",
+        "t": "search_page"
+      },
+      "is_shuffle": false,
+      "ls": [],
+      "lt": 15,
+      "media": {
+        "format": "FLAC",
+        "id": "3135556",
+        "type": "song"
+      },
+      "payload": {},
+      "stat": {
+        "pause": 0,
+        "seek": 0,
+        "sync": 0
+      },
+      "stream_id": "00000000-0000-4000-8000-000000000000",
+      "ts_listen": 1796077512,
+      "type": 0
+    }
+  },
+  "response": {
+    "error": [],
+    "results": "FAKE_LISTEN_RESULT_TOKEN"
+  }
+}

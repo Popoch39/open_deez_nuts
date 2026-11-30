@@ -1,0 +1,349 @@
+{
+  "error": [],
+  "results": {
+    "clearRemainingTracks": true,
+    "count": 80,
+    "data": [
+      {
+        "ALB_ID": "302127",
+        "ALB_PICTURE": "5718f7c81c27e0b2417e2a4c45224f8a",
+        "ALB_TITLE": "Discovery",
+        "ARTISTS": [
+          {
+            "ARTISTS_SONGS_ORDER": "1",
+            "ARTIST_IS_DUMMY": false,
+            "ART_ID": "27",
+            "ART_NAME": "Daft Punk",
+            "ART_PICTURE": "638e69b9caaf9f9f3f8826febea7b543",
+            "LOCALES": {
+              "lang_ar": {
+                "name": "دافت بانك"
+              },
+              "lang_en": {
+                "name": "Daft Punk"
+              },
+              "lang_ja-hrkt": {
+                "name": "ダフトパンク"
+              },
+              "lang_ja-jpan": {
+                "name": "ダフト・パンク"
+              },
+              "lang_ja-kana": {
+                "name": "ダフト　パンク"
+              },
+              "lang_ja-latn": {
+                "name": "Daft Punk"
+              }
+            },
+            "RANK": "904356",
+            "ROLE_ID": "0",
+            "SMARTRADIO": 1,
+            "__TYPE__": "artist"
+          }
+        ],
+        "ARTIST_IS_DUMMY": false,
+        "ART_ID": "27",
+        "ART_NAME": "Daft Punk",
+        "DIGITAL_RELEASE_DATE": "2001-03-12",
+        "DISK_NUMBER": "1",
+        "DURATION": "226",
+        "EXPLICIT_LYRICS": "0",
+        "EXPLICIT_TRACK_CONTENT": {
+          "EXPLICIT_COVER_STATUS": 0,
+          "EXPLICIT_LYRICS_STATUS": 0
+        },
+        "FILESIZE": "3623705",
+        "FILESIZE_AAC_64": "0",
+        "FILESIZE_FLAC": "25275843",
+        "FILESIZE_FLAC_24": "0",
+        "FILESIZE_MP3_128": "3623705",
+        "FILESIZE_MP3_256": "0",
+        "FILESIZE_MP3_320": "9059264",
+        "FILESIZE_MP3_64": "0",
+        "FILESIZE_MP4_RA1": "0",
+        "FILESIZE_MP4_RA2": "0",
+        "FILESIZE_MP4_RA3": "0",
+        "GAIN": "-12.4",
+        "GENRE_ID": "27",
+        "HIERARCHICAL_TITLE": "",
+        "ISRC": "GBDUW0000059",
+        "LYRICS_ID": 2780622,
+        "MD5_ORIGIN": "000790eceb6cb6732d225c0585632b31",
+        "MEDIA": [
+          {
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/6/a/2/0/6a2c0a5670afe821e08fc5154909534a.mp3?hdnea=exp=1796078405~acl=/api/1/1/6/a/2/0/6a2c0a5670afe821e08fc5154909534a.mp3*~data=user_id=0,application_id=42~hmac=FAKE_HMAC",
+            "TYPE": "preview"
+          }
+        ],
+        "MEDIA_VERSION": "3",
+        "PHYSICAL_RELEASE_DATE": "2001-03-12",
+        "PROVIDER_ID": "3",
+        "RANK": "810329",
+        "RIGHTS": {
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true
+        },
+        "SMARTRADIO": 1,
+        "SNG_CONTRIBUTORS": {
+          "author": [
+            "Edwin Birdsong",
+            "Guy-Manuel de Homem-Christo",
+            "Thomas Bangalter"
+          ],
+          "main_artist": [
+            "Daft Punk"
+          ]
+        },
+        "SNG_ID": "3135556",
+        "SNG_TITLE": "Harder, Better, Faster, Stronger",
+        "STATUS": 1,
+        "TRACK_NUMBER": "4",
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 1796149505,
+        "USER_ID": 1000000001,
+        "VERSION": "",
+        "__PAYLOAD__": {
+          "abtest_version": "FAKE_RECO_ABTEST_VERSION",
+          "origin": "FAKE_RECO_ORIGIN",
+          "similarity": 0.7759831,
+          "src_product_track_ids": [
+            95137521
+          ],
+          "token_version": "FAKE_RECO_TOKEN_VERSION",
+          "version": "track_mix"
+        },
+        "__TYPE__": "song"
+      },
+      {
+        "ALB_ID": "302127",
+        "ALB_PICTURE": "5718f7c81c27e0b2417e2a4c45224f8a",
+        "ALB_TITLE": "Discovery",
+        "ARTISTS": [
+          {
+            "ARTISTS_SONGS_ORDER": "1",
+            "ARTIST_IS_DUMMY": false,
+            "ART_ID": "27",
+            "ART_NAME": "Daft Punk",
+            "ART_PICTURE": "638e69b9caaf9f9f3f8826febea7b543",
+            "LOCALES": {
+              "lang_ar": {
+                "name": "دافت بانك"
+              },
+              "lang_en": {
+                "name": "Daft Punk"
+              },
+              "lang_ja-hrkt": {
+                "name": "ダフトパンク"
+              },
+              "lang_ja-jpan": {
+                "name": "ダフト・パンク"
+              },
+              "lang_ja-kana": {
+                "name": "ダフト　パンク"
+              },
+              "lang_ja-latn": {
+                "name": "Daft Punk"
+              }
+            },
+            "RANK": "904356",
+            "ROLE_ID": "0",
+            "SMARTRADIO": 1,
+            "__TYPE__": "artist"
+          }
+        ],
+        "ARTIST_IS_DUMMY": false,
+        "ART_ID": "27",
+        "ART_NAME": "Daft Punk",
+        "DIGITAL_RELEASE_DATE": "2001-03-12",
+        "DISK_NUMBER": "1",
+        "DURATION": "212",
+        "EXPLICIT_LYRICS": "0",
+        "EXPLICIT_TRACK_CONTENT": {
+          "EXPLICIT_COVER_STATUS": 0,
+          "EXPLICIT_LYRICS_STATUS": 6
+        },
+        "FILESIZE": "3401768",
+        "FILESIZE_AAC_64": "0",
+        "FILESIZE_FLAC": "25756274",
+        "FILESIZE_FLAC_24": "0",
+        "FILESIZE_MP3_128": "3401768",
+        "FILESIZE_MP3_256": "0",
+        "FILESIZE_MP3_320": "8504423",
+        "FILESIZE_MP3_64": "0",
+        "FILESIZE_MP4_RA1": "0",
+        "FILESIZE_MP4_RA2": "0",
+        "FILESIZE_MP4_RA3": "0",
+        "GAIN": "-11.5",
+        "GENRE_ID": "27",
+        "HIERARCHICAL_TITLE": "",
+        "ISRC": "GBDUW0000057",
+        "LYRICS_ID": 0,
+        "MD5_ORIGIN": "aa637d4b80a6b804872fb801bb6d7bac",
+        "MEDIA": [
+          {
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/6/9/9/0/699d41611cf0280f0a55c8ba4a372c14.mp3?hdnea=exp=1796078405~acl=/api/1/1/6/9/9/0/699d41611cf0280f0a55c8ba4a372c14.mp3*~data=user_id=0,application_id=42~hmac=FAKE_HMAC",
+            "TYPE": "preview"
+          }
+        ],
+        "MEDIA_VERSION": "3",
+        "PHYSICAL_RELEASE_DATE": "2001-03-12",
+        "PROVIDER_ID": "3",
+        "RANK": "765541",
+        "RIGHTS": {
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true
+        },
+        "SMARTRADIO": 1,
+        "SNG_CONTRIBUTORS": {
+          "author": [
+            "Guy-Manuel de Homem-Christo",
+            "Thomas Bangalter"
+          ],
+          "main_artist": [
+            "Daft Punk"
+          ],
+          "masteringengineer": [
+            "Nilesh Patel"
+          ]
+        },
+        "SNG_ID": "3135554",
+        "SNG_TITLE": "Aerodynamic",
+        "STATUS": 1,
+        "TRACK_NUMBER": "2",
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 1796149505,
+        "USER_ID": 1000000001,
+        "VERSION": "",
+        "__PAYLOAD__": {
+          "abtest_version": "FAKE_RECO_ABTEST_VERSION",
+          "origin": "FAKE_RECO_ORIGIN",
+          "similarity": 0.7730925,
+          "src_product_track_ids": [
+            95137521
+          ],
+          "token_version": "FAKE_RECO_TOKEN_VERSION",
+          "version": "track_mix"
+        },
+        "__TYPE__": "song"
+      },
+      {
+        "ALB_ID": "304193",
+        "ALB_PICTURE": "ad3dda2e1b770ad143d5dbfeb667fa39",
+        "ALB_TITLE": "Alive 2007",
+        "ARTISTS": [
+          {
+            "ARTISTS_SONGS_ORDER": "1",
+            "ARTIST_IS_DUMMY": false,
+            "ART_ID": "27",
+            "ART_NAME": "Daft Punk",
+            "ART_PICTURE": "638e69b9caaf9f9f3f8826febea7b543",
+            "LOCALES": {
+              "lang_ar": {
+                "name": "دافت بانك"
+              },
+              "lang_en": {
+                "name": "Daft Punk"
+              },
+              "lang_ja-hrkt": {
+                "name": "ダフトパンク"
+              },
+              "lang_ja-jpan": {
+                "name": "ダフト・パンク"
+              },
+              "lang_ja-kana": {
+                "name": "ダフト　パンク"
+              },
+              "lang_ja-latn": {
+                "name": "Daft Punk"
+              }
+            },
+            "RANK": "904356",
+            "ROLE_ID": "0",
+            "__TYPE__": "artist"
+          }
+        ],
+        "ARTIST_IS_DUMMY": false,
+        "ART_ID": "27",
+        "ART_NAME": "Daft Punk",
+        "DIGITAL_RELEASE_DATE": "2007-11-16",
+        "DISK_NUMBER": "1",
+        "DURATION": "342",
+        "EXPLICIT_LYRICS": "0",
+        "EXPLICIT_TRACK_CONTENT": {
+          "EXPLICIT_COVER_STATUS": 0,
+          "EXPLICIT_LYRICS_STATUS": 0
+        },
+        "FILESIZE": "5483205",
+        "FILESIZE_AAC_64": "0",
+        "FILESIZE_FLAC": "43736778",
+        "FILESIZE_FLAC_24": "0",
+        "FILESIZE_MP3_128": "5483205",
+        "FILESIZE_MP3_256": "0",
+        "FILESIZE_MP3_320": "13708015",
+        "FILESIZE_MP3_64": "0",
+        "FILESIZE_MP4_RA1": "0",
+        "FILESIZE_MP4_RA2": "0",
+        "FILESIZE_MP4_RA3": "0",
+        "GAIN": "-8.8",
+        "GENRE_ID": "27",
+        "HIERARCHICAL_TITLE": "",
+        "ISRC": "GBDUW0700005",
+        "LYRICS_ID": 46400682,
+        "MD5_ORIGIN": "f93b0c2c28d429ac8bd3b3e10b49e16e",
+        "MEDIA": [
+          {
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/c/0/3/0/c03b2bdb725b92998a9d8da44b616ef4.mp3?hdnea=exp=1796078405~acl=/api/1/1/c/0/3/0/c03b2bdb725b92998a9d8da44b616ef4.mp3*~data=user_id=0,application_id=42~hmac=FAKE_HMAC",
+            "TYPE": "preview"
+          }
+        ],
+        "MEDIA_VERSION": "3",
+        "PHYSICAL_RELEASE_DATE": "2007-11-16",
+        "PROVIDER_ID": "3",
+        "RANK": "694738",
+        "RIGHTS": {
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true
+        },
+        "SMARTRADIO": 0,
+        "SNG_CONTRIBUTORS": {
+          "author": [
+            "Edwin Birdsong",
+            "Guy-Manuel de Homem-Christo",
+            "Thomas Bangalter"
+          ],
+          "main_artist": [
+            "Daft Punk"
+          ]
+        },
+        "SNG_ID": "3167843",
+        "SNG_TITLE": "Around the World / Harder, Better, Faster, Stronger",
+        "STATUS": 1,
+        "TRACK_NUMBER": "5",
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 1796149505,
+        "USER_ID": 1000000001,
+        "VERSION": "",
+        "__PAYLOAD__": {
+          "abtest_version": "FAKE_RECO_ABTEST_VERSION",
+          "origin": "FAKE_RECO_ORIGIN",
+          "similarity": 0.7641634,
+          "src_product_track_ids": [
+            95137521
+          ],
+          "token_version": "FAKE_RECO_TOKEN_VERSION",
+          "version": "track_mix"
+        },
+        "__TYPE__": "song"
+      }
+    ],
+    "filtered_count": 0,
+    "total": 80,
+    "version": "totalreco"
+  }
+}
