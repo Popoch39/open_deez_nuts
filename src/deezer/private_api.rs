@@ -159,11 +159,24 @@ struct GatewayResponse<T> {
     results: T,
 }
 
+/// The gateway's error code for a call made with a session it no longer
+/// accepts.
+const SESSION_REFUSED: &str = "VALID_TOKEN_REQUIRED";
+
 /// A gateway response that may carry an error instead of results.
 #[derive(Deserialize)]
 struct GatewayReply<T> {
     error: GatewayError,
-    results: Option<T>,
+    results: GatewayResults<T>,
+}
+
+/// Results are only read once there is no error: with an error, the gateway
+/// sends them empty, in a shape that is not the one expected.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum GatewayResults<T> {
+    Expected(T),
+    Unexpected(IgnoredAny),
 }
 
 /// An empty list when all went well, else usually an object of error codes
@@ -191,7 +204,16 @@ impl<T> GatewayReply<T> {
         }
     }
 
+    /// Whether the gateway refused the call for the session it was made
+    /// with.
+    fn session_refused(&self) -> bool {
+        matches!(&self.error, GatewayError::Codes(errors) if errors.contains_key(SESSION_REFUSED))
+    }
+
     fn into_results(self) -> Result<T, LoadError> {
+        if self.session_refused() {
+            return Err(LoadError::SessionExpired);
+        }
         match self.refusal() {
             None => {}
             Some(errors) if errors.is_empty() => {
@@ -206,8 +228,12 @@ impl<T> GatewayReply<T> {
                 )));
             }
         }
-        self.results
-            .ok_or_else(|| LoadError::Changed("a gateway response has no results".to_owned()))
+        match self.results {
+            GatewayResults::Expected(results) => Ok(results),
+            GatewayResults::Unexpected(_) => Err(LoadError::Changed(
+                "a gateway response has no results".to_owned(),
+            )),
+        }
     }
 }
 
