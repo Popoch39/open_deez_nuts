@@ -1,18 +1,48 @@
 use std::io;
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use odn::arl_store::{ARL_VARIABLE, ArlStore};
 use odn::clock::SystemClock;
-use odn::deezer::{Deezer, Endpoints};
+use odn::deezer::{Arl, Deezer, Endpoints};
 use odn::player::{DiscardingSink, Player};
 use odn::ui::{App, Services};
 use ratatui::DefaultTerminal;
-use ratatui::crossterm::event;
+use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste};
+use ratatui::crossterm::execute;
 
 /// How long to wait for input before drawing again.
 const FRAME_INTERVAL: Duration = Duration::from_millis(50);
 
-fn main() -> io::Result<()> {
+const USAGE: &str = "Usage: odn [logout]";
+
+fn main() -> ExitCode {
+    let mut arguments = std::env::args_os().skip(1);
+    let command = arguments.next();
+    if arguments.next().is_some() {
+        eprintln!("odn: too many arguments\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    let result = match command {
+        None => play(),
+        Some(command) if command == "logout" => sign_out(),
+        // The argument is not echoed: it could be an ARL pasted by mistake.
+        Some(_) => {
+            eprintln!("odn: unknown command\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("odn: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn play() -> io::Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     let clock = Arc::new(SystemClock);
     let app = App::new(Services {
@@ -20,13 +50,20 @@ fn main() -> io::Result<()> {
         deezer: Deezer::new(Endpoints::production(), clock),
         player: Player::new(Box::new(DiscardingSink)),
         runtime: runtime.handle().clone(),
+        arl_store: ArlStore::default_location()?,
+        environment_arl: std::env::var(ARL_VARIABLE)
+            .ok()
+            .and_then(|text| Arl::new(&text)),
     });
     // Also installs a panic hook that restores the terminal before the
     // panic message is printed.
     let terminal = ratatui::init();
-    let result = run(terminal, app);
+    // So that a pasted ARL arrives in one piece, and a line break copied
+    // with it does not submit it.
+    let result = execute!(io::stdout(), EnableBracketedPaste).and_then(|()| run(terminal, app));
+    let disabled = execute!(io::stdout(), DisableBracketedPaste);
     ratatui::restore();
-    result
+    result.and(disabled)
 }
 
 fn run(mut terminal: DefaultTerminal, mut app: App) -> io::Result<()> {
@@ -36,6 +73,23 @@ fn run(mut terminal: DefaultTerminal, mut app: App) -> io::Result<()> {
         if event::poll(FRAME_INTERVAL)? {
             app.handle_event(event::read()?);
         }
+    }
+    Ok(())
+}
+
+/// Deletes the stored ARL, so that the next launch asks for one.
+fn sign_out() -> io::Result<()> {
+    let store = ArlStore::default_location()?;
+    if store.delete()? {
+        println!(
+            "Signed out: deleted the ARL stored in {}.",
+            store.path().display()
+        );
+    } else {
+        println!("No ARL is stored in {}.", store.path().display());
+    }
+    if std::env::var_os(ARL_VARIABLE).is_some() {
+        println!("{ARL_VARIABLE} is still set, so odn will keep signing in with it.");
     }
     Ok(())
 }

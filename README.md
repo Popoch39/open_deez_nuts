@@ -29,6 +29,18 @@ cargo install --git https://github.com/Popoch39/open_deez_nuts odn
 
 Then run `odn`.
 
+## Signing in
+
+On first launch `odn` asks for your ARL, the cookie Deezer keeps your session
+in: sign in at deezer.com in a browser, open its developer tools, then
+Storage › Cookies › `https://www.deezer.com`, and copy the value of the
+cookie named `arl`.
+
+The ARL is stored in `$XDG_DATA_HOME/odn/arl` (by default
+`~/.local/share/odn/arl`), readable only by you and apart from the
+configuration. To sign in without storing it, set `ODN_ARL` instead.
+`odn logout` deletes the stored ARL.
+
 ## Development
 
 ```sh

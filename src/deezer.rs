@@ -1,6 +1,7 @@
 //! The Deezer layer: the official public API and the private web API behind
 //! one interface (ADR 0002).
 
+mod private_api;
 mod public_api;
 mod rate_limit;
 
@@ -65,6 +66,47 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// The Listener's credential. It must never reach the screen, a log or an
+/// error message, so it has no `Display` and its `Debug` is redacted.
+pub struct Arl(String);
+
+impl Arl {
+    /// `None` unless `text` looks like an ARL. Deezer issues them as a long
+    /// run of letters and digits, and anything else could not be sent as a
+    /// cookie anyway.
+    pub fn new(text: &str) -> Option<Self> {
+        let text = text.trim();
+        (!text.is_empty()
+            && text
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric()))
+        .then(|| Self(text.to_owned()))
+    }
+
+    /// The ARL itself, for the few places that must send or store it.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Arl {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Arl(<redacted>)")
+    }
+}
+
+/// Why Deezer did not let the Listener in.
+#[derive(Debug)]
+pub enum SignInError {
+    /// Deezer does not know the ARL: mistyped, expired or revoked.
+    Rejected,
+    /// The account is not on a paid offer, and free accounts are refused
+    /// (ADR 0002).
+    FreeAccount,
+    /// The ARL could not be checked.
+    Failed(Error),
+}
+
 /// The request was not sent, to stay within the client-side rate limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RateLimited {
@@ -81,6 +123,7 @@ impl From<reqwest::Error> for Error {
 /// The one entry point to Deezer for the rest of the application.
 pub struct Deezer {
     public_api: public_api::PublicApi,
+    private_api: private_api::PrivateApi,
     clock: Arc<dyn Clock>,
     rate_limiter: Mutex<RateLimiter>,
 }
@@ -89,6 +132,7 @@ impl Deezer {
     pub fn new(endpoints: Endpoints, clock: Arc<dyn Clock>) -> Self {
         Self {
             public_api: public_api::PublicApi::new(endpoints.public_api),
+            private_api: private_api::PrivateApi::new(endpoints.private_api),
             clock,
             rate_limiter: Mutex::new(RateLimiter::new(RATE_LIMIT_REQUESTS, RATE_LIMIT_WINDOW)),
         }
@@ -102,6 +146,15 @@ impl Deezer {
     ) -> Result<impl Future<Output = Result<Vec<Track>, Error>> + Send + 'static, RateLimited> {
         self.take_request_slot()?;
         Ok(self.public_api.search_tracks(query))
+    }
+
+    /// Checks with Deezer that `arl` belongs to an account on a paid offer.
+    pub fn sign_in(
+        &self,
+        arl: &Arl,
+    ) -> Result<impl Future<Output = Result<(), SignInError>> + Send + 'static, RateLimited> {
+        self.take_request_slot()?;
+        Ok(self.private_api.check_account(arl))
     }
 
     fn take_request_slot(&self) -> Result<(), RateLimited> {

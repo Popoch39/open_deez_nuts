@@ -1,6 +1,6 @@
 //! The harness's own guarantees that the feature tests rely on.
 
-use crate::support::{Harness, MemorySink, RecordedRequest, Upstream};
+use crate::support::{Launch, MemorySink, RecordedRequest, Upstream};
 use odn::player::AudioSink;
 
 fn get(url: &str) -> (u16, String) {
@@ -17,7 +17,7 @@ fn get(url: &str) -> (u16, String) {
 
 #[test]
 fn the_deezer_fixture_server_replays_recorded_responses_and_records_requests() {
-    let harness = Harness::launch();
+    let harness = Launch::signed_out().start();
     let deezer = harness.deezer();
     deezer.serve(
         Upstream::PublicApi,
@@ -33,20 +33,27 @@ fn the_deezer_fixture_server_replays_recorded_responses_and_records_requests() {
 
     assert_eq!(status, 200);
     assert!(body.contains("One More Time"), "{body}");
-    assert_eq!(
-        deezer.requests(Upstream::PublicApi),
-        vec![RecordedRequest {
-            method: "GET".to_owned(),
-            target: "/search/track?q=daft%20punk".to_owned(),
-            body: Vec::new(),
-        }]
+    let requests = deezer.requests(Upstream::PublicApi);
+    assert_eq!(requests.len(), 1);
+    let RecordedRequest {
+        method,
+        target,
+        headers,
+        body,
+    } = &requests[0];
+    assert_eq!(method, "GET");
+    assert_eq!(target, "/search/track?q=daft%20punk");
+    assert!(
+        headers.iter().any(|(name, _)| name == "host"),
+        "{headers:?}"
     );
+    assert!(body.is_empty());
     assert!(deezer.requests(Upstream::PrivateApi).is_empty());
 }
 
 #[test]
 fn the_deezer_fixture_server_answers_unknown_routes_with_not_found() {
-    let harness = Harness::launch();
+    let harness = Launch::signed_out().start();
 
     let (status, _) = get(&format!(
         "{}/user/me",

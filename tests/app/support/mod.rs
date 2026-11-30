@@ -6,11 +6,14 @@
 mod audio;
 mod clock;
 mod deezer;
+mod temp_dir;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use odn::deezer::Deezer;
+use odn::arl_store::ArlStore;
+use odn::deezer::{Arl, Deezer};
 use odn::player::Player;
 use odn::ui::{App, Services};
 use ratatui::Terminal;
@@ -21,9 +24,126 @@ use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 pub use audio::MemorySink;
 pub use clock::ManualClock;
 pub use deezer::{FixtureServer, RecordedRequest, Upstream};
+pub use temp_dir::TempDir;
 
 pub const DEFAULT_WIDTH: u16 = 100;
 pub const DEFAULT_HEIGHT: u16 = 30;
+
+/// A made-up ARL: tests never hold a real one.
+pub const TEST_ARL: &str = "0123456789abcdef0123456789abcdef0123456789abcdefTESTARL";
+
+/// The account call that checks an ARL, as the Deezer layer sends it.
+pub const ACCOUNT_CALL: &str =
+    "/ajax/gw-light.php?method=deezer.getUserData&input=3&api_version=1.0&api_token=";
+
+/// Recorded answers to [`ACCOUNT_CALL`].
+pub const PAID_ACCOUNT: &str = "private_api/account_paid.json";
+pub const FREE_ACCOUNT: &str = "private_api/account_free_derived.json";
+pub const REJECTED_ARL: &str = "private_api/account_rejected.json";
+
+/// How the application is started: what it finds on the machine and how
+/// Deezer answers its account call.
+pub struct Launch {
+    width: u16,
+    height: u16,
+    data_dir: TempDir,
+    stored_arl: Option<&'static str>,
+    environment_arl: Option<&'static str>,
+    account: Option<&'static str>,
+}
+
+impl Launch {
+    /// Nothing stored, nothing in the environment, and no answer to the
+    /// account call.
+    pub fn signed_out() -> Self {
+        Self {
+            width: DEFAULT_WIDTH,
+            height: DEFAULT_HEIGHT,
+            data_dir: TempDir::new(),
+            stored_arl: None,
+            environment_arl: None,
+            account: None,
+        }
+    }
+
+    pub fn size(self, width: u16, height: u16) -> Self {
+        Self {
+            width,
+            height,
+            ..self
+        }
+    }
+
+    /// Starts with the data left by an earlier launch.
+    pub fn data_dir(self, data_dir: TempDir) -> Self {
+        Self { data_dir, ..self }
+    }
+
+    pub fn stored_arl(self, arl: &'static str) -> Self {
+        Self {
+            stored_arl: Some(arl),
+            ..self
+        }
+    }
+
+    pub fn environment_arl(self, arl: &'static str) -> Self {
+        Self {
+            environment_arl: Some(arl),
+            ..self
+        }
+    }
+
+    /// Deezer answers the account call with this recorded response.
+    pub fn account(self, fixture: &'static str) -> Self {
+        Self {
+            account: Some(fixture),
+            ..self
+        }
+    }
+
+    pub fn start(self) -> Harness {
+        let clock = Arc::new(ManualClock::new());
+        let audio = MemorySink::new();
+        let deezer = FixtureServer::start();
+        if let Some(fixture) = self.account {
+            deezer.serve(Upstream::PrivateApi, "POST", ACCOUNT_CALL, fixture);
+        }
+        let arl_store = ArlStore::in_data_home(self.data_dir.path());
+        if let Some(arl) = self.stored_arl {
+            arl_store
+                .save(&Arl::new(arl).expect("a well-formed test ARL"))
+                .expect("the test ARL is stored");
+        }
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("application runtime");
+        let app = App::new(Services {
+            clock: clock.clone(),
+            deezer: Deezer::new(deezer.endpoints(), clock.clone()),
+            player: Player::new(Box::new(audio.clone())),
+            runtime: runtime.handle().clone(),
+            arl_store,
+            environment_arl: self
+                .environment_arl
+                .map(|arl| Arl::new(arl).expect("a well-formed test ARL")),
+        });
+        let terminal = Terminal::new(TestBackend::new(self.width, self.height))
+            .expect("the in-memory terminal cannot fail to open");
+        let mut harness = Harness {
+            app,
+            terminal,
+            clock,
+            audio,
+            deezer,
+            data_dir: self.data_dir,
+            _runtime: runtime,
+        };
+        harness.settle();
+        harness
+    }
+}
 
 /// How long the application may take to settle before a test gives up on
 /// it; only reached when something is broken.
@@ -35,42 +155,23 @@ pub struct Harness {
     clock: Arc<ManualClock>,
     audio: MemorySink,
     deezer: FixtureServer,
+    data_dir: TempDir,
     // Declared last so that the App, which spawns onto it, is dropped first.
     _runtime: tokio::runtime::Runtime,
 }
 
 impl Harness {
+    /// Signed in with a stored ARL of a paid account.
     pub fn launch() -> Self {
         Self::launch_with_size(DEFAULT_WIDTH, DEFAULT_HEIGHT)
     }
 
     pub fn launch_with_size(width: u16, height: u16) -> Self {
-        let clock = Arc::new(ManualClock::new());
-        let audio = MemorySink::new();
-        let deezer = FixtureServer::start();
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .expect("application runtime");
-        let app = App::new(Services {
-            clock: clock.clone(),
-            deezer: Deezer::new(deezer.endpoints(), clock.clone()),
-            player: Player::new(Box::new(audio.clone())),
-            runtime: runtime.handle().clone(),
-        });
-        let terminal = Terminal::new(TestBackend::new(width, height))
-            .expect("the in-memory terminal cannot fail to open");
-        let mut harness = Self {
-            app,
-            terminal,
-            clock,
-            audio,
-            deezer,
-            _runtime: runtime,
-        };
-        harness.settle();
-        harness
+        Launch::signed_out()
+            .size(width, height)
+            .stored_arl(TEST_ARL)
+            .account(PAID_ACCOUNT)
+            .start()
     }
 
     pub fn press(&mut self, code: KeyCode) {
@@ -80,6 +181,12 @@ impl Harness {
     pub fn press_with(&mut self, code: KeyCode, modifiers: KeyModifiers) {
         self.app
             .handle_event(Event::Key(KeyEvent::new(code, modifiers)));
+        self.settle();
+    }
+
+    /// Pastes `text` the way a terminal with bracketed paste delivers it.
+    pub fn paste(&mut self, text: &str) {
+        self.app.handle_event(Event::Paste(text.to_owned()));
         self.settle();
     }
 
@@ -120,6 +227,18 @@ impl Harness {
 
     pub fn deezer(&self) -> &FixtureServer {
         &self.deezer
+    }
+
+    /// Where the ARL is stored in this launch's data directory.
+    pub fn arl_path(&self) -> PathBuf {
+        ArlStore::in_data_home(self.data_dir.path())
+            .path()
+            .to_owned()
+    }
+
+    /// Closes the application and keeps its data for the next launch.
+    pub fn close(self) -> TempDir {
+        self.data_dir
     }
 
     /// Lets the application finish all the work it can, then renders. Every

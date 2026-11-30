@@ -3,6 +3,7 @@
 //! The Deezer layer and the player never depend on the UI, so they can be
 //! split out into a daemon later without a rewrite.
 
+pub mod arl_store;
 pub mod clock;
 pub mod deezer;
 pub mod player;

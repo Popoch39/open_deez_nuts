@@ -25,7 +25,18 @@ pub struct RecordedRequest {
     pub method: String,
     /// Path and query, without the upstream prefix.
     pub target: String,
+    /// Names in lower case, in the order received.
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+}
+
+impl RecordedRequest {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(received, _)| received.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -185,27 +196,30 @@ async fn serve(stream: TcpStream, shared: Arc<Shared>) {
     let method = parts.next().unwrap_or_default().to_owned();
     let full_target = parts.next().unwrap_or_default().to_owned();
 
-    let mut content_length = 0;
+    let mut headers = Vec::new();
     loop {
         let mut header = String::new();
         match reader.read_line(&mut header).await {
             Ok(0) | Err(_) => return,
             Ok(_) if header.trim().is_empty() => break,
             Ok(_) => {
-                if let Some((name, value)) = header.split_once(':')
-                    && name.eq_ignore_ascii_case("content-length")
-                {
-                    content_length = value.trim().parse().unwrap_or(0);
+                if let Some((name, value)) = header.split_once(':') {
+                    headers.push((name.trim().to_ascii_lowercase(), value.trim().to_owned()));
                 }
             }
         }
     }
+    let content_length = headers
+        .iter()
+        .find(|(name, _)| name == "content-length")
+        .and_then(|(_, value)| value.parse().ok())
+        .unwrap_or(0);
     let mut body = vec![0; content_length];
     if reader.read_exact(&mut body).await.is_err() {
         return;
     }
 
-    let response = route(&shared, method, &full_target, body).await;
+    let response = route(&shared, method, &full_target, headers, body).await;
     let (status, body) = match response {
         Some(body) => ("200 OK", body),
         None => ("404 Not Found", b"{}".to_vec()),
@@ -224,6 +238,7 @@ async fn route(
     shared: &Shared,
     method: String,
     full_target: &str,
+    headers: Vec<(String, String)>,
     body: Vec<u8>,
 ) -> Option<Vec<u8>> {
     let (upstream, target) = [Upstream::PublicApi, Upstream::PrivateApi]
@@ -243,6 +258,7 @@ async fn route(
             RecordedRequest {
                 method,
                 target,
+                headers,
                 body,
             },
         ));

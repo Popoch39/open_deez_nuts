@@ -8,3 +8,5 @@ mod harness;
 mod playback_screen;
 mod quitting;
 mod search;
+mod sign_in;
+mod sign_out;

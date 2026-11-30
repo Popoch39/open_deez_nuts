@@ -24,6 +24,20 @@ pub fn playback_keys() -> Vec<KeyHint> {
     ]
 }
 
+/// No single letters: the field takes them all.
+pub fn sign_in_keys() -> Vec<KeyHint> {
+    vec![
+        KeyHint {
+            key: "Enter",
+            action: "Sign in",
+        },
+        KeyHint {
+            key: "Ctrl+C",
+            action: "Quit",
+        },
+    ]
+}
+
 /// No single letters: while the field has focus they are text.
 pub fn search_field_keys() -> Vec<KeyHint> {
     vec![

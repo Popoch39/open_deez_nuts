@@ -306,6 +306,9 @@ fn outside_the_field_q_quits() {
 #[test]
 fn searches_beyond_the_rate_limit_wait_for_their_turn() {
     let mut harness = Harness::launch();
+    // Signing in at launch took a request slot: let it leave the window so
+    // that every slot is left for searches.
+    harness.advance(Duration::from_secs(10));
     let typing_pause = Duration::from_millis(400);
 
     for _ in 0..11 {
