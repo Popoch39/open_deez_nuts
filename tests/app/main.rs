@@ -5,12 +5,15 @@
 mod support;
 
 mod album;
+mod arl_expiry;
 mod harness;
 mod listens;
 mod mix;
 mod playback_screen;
 mod playing;
+mod previous;
 mod quality;
+mod queue_popup;
 mod quitting;
 mod search;
 mod seek_and_volume;

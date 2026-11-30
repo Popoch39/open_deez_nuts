@@ -58,9 +58,20 @@ impl Queue {
         self.upcoming.front()
     }
 
+    /// Every Track still to play, in order.
+    pub fn upcoming(&self) -> impl Iterator<Item = &Track> {
+        self.upcoming.iter()
+    }
+
     /// Takes the next Track out, as it starts playing.
     pub fn advance(&mut self) -> Option<Track> {
         self.upcoming.pop_front()
+    }
+
+    /// Puts `track` back in front, as when the Listener steps back to the
+    /// Track played before it.
+    pub fn put_back(&mut self, track: Track) {
+        self.upcoming.push_front(track);
     }
 
     /// Whether a Mix should be fetched now: a Mix running low is extended,
