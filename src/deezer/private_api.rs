@@ -76,19 +76,17 @@ impl PrivateApi {
         }
     }
 
-    /// Sends `listen` the way the web player's `log.listen` does, its media
-    /// having been played in `format`.
+    /// Sends `listen` the way the web player's `log.listen` does.
     pub fn report_listen(
         &self,
         session: &Session,
         listen: &Listen,
-        format: &'static str,
     ) -> impl Future<Output = Result<(), Error>> + Send + 'static {
         let request = self
             .gateway("log.listen", &session.api_token)
             .header(COOKIE, session.cookie())
             .json(&ListenRequest {
-                params: ListenParams::new(listen, format),
+                params: ListenParams::new(listen),
             });
         async move {
             let response: GatewayReply<IgnoredAny> =
@@ -254,10 +252,10 @@ struct NextMedia {
 }
 
 impl ListenParams {
-    fn new(listen: &Listen, format: &'static str) -> Self {
+    fn new(listen: &Listen) -> Self {
         let ListenContext::Search { query } = &listen.context;
         Self {
-            media: ListenMedia::track(listen.track_id, Some(format)),
+            media: ListenMedia::track(listen.track_id, Some(listen.quality.format())),
             kind: 0,
             stat: ListenStat {
                 seek: 0,

@@ -17,8 +17,8 @@ use super::{footer, theme};
 use crate::arl_store::ArlStore;
 use crate::clock::Clock;
 use crate::deezer::{
-    self, Arl, ConfiguredKey, Deezer, KeyError, Listen, ListenContext, LoadError, Session,
-    SignInError, Track,
+    self, Arl, ConfiguredKey, Deezer, KeyError, Listen, ListenContext, LoadError, LoadedTrack,
+    Quality, Session, SignInError, Track,
 };
 use crate::player::{PlayError, Player};
 
@@ -43,7 +43,7 @@ pub struct Services {
 enum Completion {
     Search(SearchId, Result<Vec<Track>, deezer::Error>),
     SignIn(Result<Session, SignInError>),
-    TrackLoaded(LoadId, Result<Vec<u8>, LoadError>),
+    TrackLoaded(LoadId, Result<LoadedTrack, LoadError>),
     ListenReported,
 }
 
@@ -61,9 +61,15 @@ struct LoadId(u64);
 struct Current {
     track: Track,
     context: ListenContext,
-    /// When the Track started playing, once it has.
-    started: Option<SystemTime>,
+    /// Once the Track has started playing.
+    listening: Option<Listening>,
     status: Status,
+}
+
+/// What the Listen of a Track that started playing needs from its start.
+struct Listening {
+    since: SystemTime,
+    quality: Quality,
 }
 
 enum Status {
@@ -183,7 +189,7 @@ impl App {
         self.current = Some(Current {
             track,
             context,
-            started: None,
+            listening: None,
             status: Status::Loading {
                 load: self.last_load,
                 send_at: Some(now),
@@ -260,7 +266,7 @@ impl App {
         }
     }
 
-    fn track_loaded(&mut self, load: LoadId, media: Result<Vec<u8>, LoadError>) {
+    fn track_loaded(&mut self, load: LoadId, loaded: Result<LoadedTrack, LoadError>) {
         let Some(current) = &mut self.current else {
             return;
         };
@@ -268,10 +274,13 @@ impl App {
             return;
         }
         let now = self.services.clock.now();
-        current.status = match media {
-            Ok(media) => match self.services.player.play(media, now) {
+        current.status = match loaded {
+            Ok(LoadedTrack { media, quality }) => match self.services.player.play(media, now) {
                 Ok(()) => {
-                    current.started = Some(self.services.clock.system_time());
+                    current.listening = Some(Listening {
+                        since: self.services.clock.system_time(),
+                        quality,
+                    });
                     Status::Playing
                 }
                 Err(error) => Status::Failed(play_failure(&error)),
@@ -307,7 +316,7 @@ impl App {
         let Some(Current {
             track,
             context,
-            started: Some(started),
+            listening: Some(Listening { since, quality }),
             ..
         }) = &self.current
         else {
@@ -315,8 +324,9 @@ impl App {
         };
         self.pending_listens.push_back(Listen {
             track_id: track.id,
+            quality: *quality,
             context: context.clone(),
-            started: *started,
+            started: *since,
             heard: heard.duration,
             pauses: heard.pauses,
             next_track_id,

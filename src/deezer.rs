@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use crate::clock::Clock;
+pub use media::Quality;
 use rate_limit::RateLimiter;
 pub use stream_cipher::decrypt_stream;
 pub use stream_key::{
@@ -175,11 +176,19 @@ impl From<reqwest::Error> for LoadError {
     }
 }
 
+/// A Track's media, decrypted, in memory only (ADR 0001).
+pub struct LoadedTrack {
+    pub media: Vec<u8>,
+    /// The format the media service served it in.
+    pub quality: Quality,
+}
+
 /// One play of a Track, to report to Deezer once it is over for the player
 /// (ADR 0002).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listen {
     pub track_id: u64,
+    pub quality: Quality,
     pub context: ListenContext,
     /// When the Track started playing.
     pub started: SystemTime,
@@ -216,6 +225,7 @@ pub struct Deezer {
     private_api: private_api::PrivateApi,
     media: media::MediaService,
     stream_keys: StreamKeys,
+    max_quality: Quality,
     clock: Arc<dyn Clock>,
     rate_limiter: Mutex<RateLimiter>,
 }
@@ -227,8 +237,17 @@ impl Deezer {
             private_api: private_api::PrivateApi::new(endpoints.private_api),
             media: media::MediaService::new(endpoints.media),
             stream_keys,
+            max_quality: Quality::default(),
             clock,
             rate_limiter: Mutex::new(RateLimiter::new(RATE_LIMIT_REQUESTS, RATE_LIMIT_WINDOW)),
+        }
+    }
+
+    /// Never loads a Track in a better format than `max_quality`.
+    pub fn with_max_quality(self, max_quality: Quality) -> Self {
+        Self {
+            max_quality,
+            ..self
         }
     }
 
@@ -258,7 +277,7 @@ impl Deezer {
         &self,
         session: &Session,
         track_id: u64,
-    ) -> Result<impl Future<Output = Result<Vec<u8>, LoadError>> + Send + 'static, RateLimited>
+    ) -> Result<impl Future<Output = Result<LoadedTrack, LoadError>> + Send + 'static, RateLimited>
     {
         // The track data and the media URL, plus the web player while the
         // key has not been retrieved. The download itself is from the CDN.
@@ -268,12 +287,18 @@ impl Deezer {
         let track_token = self.private_api.track_token(session, track_id);
         let media = self.media.clone();
         let license_token = session.license_token.clone();
+        let max_quality = self.max_quality;
         Ok(async move {
             let key = key.await.map_err(LoadError::NoKey)?;
             let track_token = track_token.await?;
-            let url = media.media_url(&license_token, &track_token).await?;
+            let (url, quality) = media
+                .media_url(&license_token, &track_token, max_quality)
+                .await?;
             let encrypted = media.download(&url).await?;
-            Ok(decrypt_stream(track_id, &key, encrypted))
+            Ok(LoadedTrack {
+                media: decrypt_stream(track_id, &key, encrypted),
+                quality,
+            })
         })
     }
 
@@ -285,9 +310,7 @@ impl Deezer {
         listen: &Listen,
     ) -> Result<impl Future<Output = Result<(), Error>> + Send + 'static, RateLimited> {
         self.take_request_slots(1)?;
-        Ok(self
-            .private_api
-            .report_listen(session, listen, media::FORMAT))
+        Ok(self.private_api.report_listen(session, listen))
     }
 
     /// Takes `requests` slots at once, or none.

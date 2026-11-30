@@ -3,9 +3,10 @@ use std::time::Duration;
 use ratatui::crossterm::event::KeyCode;
 use serde_json::Value;
 
-use crate::playing::{PAUSE, TRACK_ID, TRACK_SECONDS, play_first_result, serve_track};
+use crate::playing::{PAUSE, TRACK_ID, TRACK_SECONDS, play_first_result, serve_media, serve_track};
 use crate::support::{
     CLOCK_START_UNIX_SECONDS, Harness, SESSION_COOKIE, TEST_ARL, Upstream, read_fixture,
+    synthetic_mp3,
 };
 
 /// The gateway call that reports a Listen, as the Deezer layer sends it.
@@ -79,6 +80,20 @@ fn a_track_heard_to_its_end_is_reported_as_one_listen_when_it_ends() {
 
     harness.advance(Duration::from_secs(10));
     assert_eq!(listens(&harness).len(), 1);
+}
+
+#[test]
+fn a_listen_names_the_format_the_track_was_played_in() {
+    let mut harness = Harness::launch();
+    let media_urls = String::from_utf8(read_fixture("media/get_url_mp3_320_derived.json"))
+        .expect("UTF-8 fixture");
+    serve_media(&harness, &media_urls, synthetic_mp3(TRACK_ID, 2));
+    accept_listens(&harness);
+    play_first_result(&mut harness);
+
+    harness.advance(Duration::from_secs(3));
+
+    assert_eq!(only_listen(&harness)["media"]["format"], "MP3_320");
 }
 
 #[test]
