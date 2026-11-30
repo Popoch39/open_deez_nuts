@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use sha2::{Digest, Sha256};
 
+use super::{Error, LoadError};
+
 /// SHA-256 of the key Deezer's web player decrypts streams with.
 const PRODUCTION_FINGERPRINT: &str =
     "344c298a78853048c64a104b5265badf0fbe6fdab047670bb5889bf742cbdaf0";
@@ -67,17 +69,32 @@ pub trait KeySource: Send + Sync {
 
 /// Why the key could not be retrieved.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeySourceError(String);
+pub struct KeySourceError {
+    reason: String,
+    /// The source could not be reached, so it may well still have the key.
+    unreachable: bool,
+}
 
 impl KeySourceError {
     pub fn new(reason: impl Into<String>) -> Self {
-        Self(reason.into())
+        Self {
+            reason: reason.into(),
+            unreachable: false,
+        }
+    }
+
+    /// The source could not be reached for lack of network.
+    pub fn unreachable(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            unreachable: true,
+        }
     }
 }
 
 impl fmt::Display for KeySourceError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
+        formatter.write_str(&self.reason)
     }
 }
 
@@ -132,7 +149,7 @@ impl StreamKeys {
     /// the fingerprint first.
     pub(super) fn resolve(
         &self,
-    ) -> impl Future<Output = Result<StreamKey, KeyError>> + Send + 'static {
+    ) -> impl Future<Output = Result<StreamKey, LoadError>> + Send + 'static {
         let cached = self.cached();
         let fetch = cached.is_none().then(|| self.source.fetch());
         let fingerprint = self.fingerprint.clone();
@@ -144,23 +161,34 @@ impl StreamKeys {
             };
             let retrieval = match fetch.await {
                 Ok(bytes) => StreamKey::verified(&bytes, &fingerprint).ok_or_else(|| {
-                    "the key found does not match the expected fingerprint".to_owned()
+                    KeySourceError::new("the key found does not match the expected fingerprint")
                 }),
-                Err(error) => Err(error.to_string()),
+                Err(error) => Err(error),
             };
-            let key = match (retrieval, configured) {
-                (Ok(key), _) => key,
-                (Err(retrieval), None) => {
-                    return Err(KeyError {
-                        retrieval,
-                        configured: ConfiguredKey::Absent,
-                    });
-                }
-                (Err(retrieval), Some(configured)) => {
-                    StreamKey::verified(configured.as_bytes(), &fingerprint).ok_or(KeyError {
-                        retrieval,
-                        configured: ConfiguredKey::Mismatched,
-                    })?
+            let key = match retrieval {
+                Ok(key) => key,
+                Err(retrieval) => {
+                    let configured = match configured {
+                        None => Err(ConfiguredKey::Absent),
+                        Some(configured) => {
+                            StreamKey::verified(configured.as_bytes(), &fingerprint)
+                                .ok_or(ConfiguredKey::Mismatched)
+                        }
+                    };
+                    match configured {
+                        Ok(key) => key,
+                        // Nothing says Deezer changed anything: the web
+                        // player is asked again once it can be reached.
+                        Err(_) if retrieval.unreachable => {
+                            return Err(LoadError::Failed(Error::Unreachable(retrieval.reason)));
+                        }
+                        Err(configured) => {
+                            return Err(LoadError::NoKey(KeyError {
+                                retrieval: retrieval.reason,
+                                configured,
+                            }));
+                        }
+                    }
                 }
             };
             *resolved.lock().expect("stream key lock poisoned") = Some(key.clone());
@@ -204,9 +232,14 @@ impl KeySource for WebPlayer {
 
 async fn fetch_text(request: reqwest::RequestBuilder) -> Result<String, KeySourceError> {
     let fetch = async { request.send().await?.error_for_status()?.text().await };
-    fetch
-        .await
-        .map_err(|error| KeySourceError::new(format!("the web player is unreachable: {error}")))
+    fetch.await.map_err(|error| {
+        let reason = format!("the web player is unreachable: {error}");
+        if super::is_network_loss(&error) {
+            KeySourceError::unreachable(reason)
+        } else {
+            KeySourceError::new(reason)
+        }
+    })
 }
 
 /// The URL of the web player's main script, `.../app-web.<hash>.js`.

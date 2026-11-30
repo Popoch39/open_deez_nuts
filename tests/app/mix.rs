@@ -10,14 +10,14 @@ use crate::playing::{
 };
 use crate::support::{Harness, SyntheticMedia, TEST_ARL, Upstream, read_fixture, synthetic_media};
 
-const MIX_CALL: &str = "/ajax/gw-light.php?method=song.getSearchTrackMix&input=3&api_version=1.0&api_token=FAKE_API_TOKEN";
+pub(crate) const MIX_CALL: &str = "/ajax/gw-light.php?method=song.getSearchTrackMix&input=3&api_version=1.0&api_token=FAKE_API_TOKEN";
 const RECORDED_MIX: &str = "private_api/song_get_search_track_mix.json";
 
 /// The recorded Mix seeded by [`TRACK_ID`]: the seed itself, then these two.
-const AERODYNAMIC: u64 = 3135554;
-const AROUND_THE_WORLD: u64 = 3167843;
+pub(crate) const AERODYNAMIC: u64 = 3135554;
+pub(crate) const AROUND_THE_WORLD: u64 = 3167843;
 /// Tracks of a later answer to the Mix call, derived from the recorded one.
-const DIGITAL_LOVE: u64 = 3135560;
+pub(crate) const DIGITAL_LOVE: u64 = 3135560;
 const SOMETHING_ABOUT_US: u64 = 3135561;
 
 /// Long enough for a test to skip through Mix Tracks before they end.
@@ -27,7 +27,7 @@ const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(10);
 
 /// Serves the media of Track `track_id` under a track token and a CDN path
 /// of its own, so that each Track decodes to its own samples.
-fn serve_media_of(harness: &Harness, track_id: u64) -> SyntheticMedia {
+pub(crate) fn serve_media_of(harness: &Harness, track_id: u64) -> SyntheticMedia {
     let deezer = harness.deezer();
     let track_token = format!("FAKE_TRACK_TOKEN_{track_id}");
     let list_data = String::from_utf8(read_fixture("private_api/song_get_list_data.json"))
@@ -67,7 +67,7 @@ fn media_file_of(track_id: u64) -> String {
 
 /// The Track started from the search results, the recorded Mix it seeds,
 /// and the media of that Mix's first Track.
-fn serve_track_and_mix(harness: &Harness) -> SyntheticMedia {
+pub(crate) fn serve_track_and_mix(harness: &Harness) -> SyntheticMedia {
     serve_track(harness);
     harness
         .deezer()
@@ -77,7 +77,7 @@ fn serve_track_and_mix(harness: &Harness) -> SyntheticMedia {
 
 /// A later answer to the Mix call: the recorded one with its two last
 /// Tracks replaced by others.
-fn serve_refill(harness: &Harness) {
+pub(crate) fn serve_refill(harness: &Harness) {
     let refill = String::from_utf8(read_fixture(RECORDED_MIX))
         .expect("UTF-8 fixture")
         .replace(&AERODYNAMIC.to_string(), &DIGITAL_LOVE.to_string())
@@ -116,7 +116,7 @@ fn downloads_of(harness: &Harness, track_id: u64) -> usize {
 }
 
 /// The line under the progress bar that names the next Track.
-fn next_line(harness: &Harness) -> String {
+pub(crate) fn next_line(harness: &Harness) -> String {
     harness
         .screen()
         .lines()
@@ -125,7 +125,7 @@ fn next_line(harness: &Harness) -> String {
         .to_owned()
 }
 
-fn starts_with_samples_of(heard: &[f32], media: &SyntheticMedia) -> bool {
+pub(crate) fn starts_with_samples_of(heard: &[f32], media: &SyntheticMedia) -> bool {
     !heard.is_empty() && heard[..] == media.samples[..heard.len()]
 }
 

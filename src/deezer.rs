@@ -61,7 +61,7 @@ pub struct Track {
 pub enum Error {
     /// Deezer could not be reached: the network is down, or the connection
     /// dropped before the answer was complete. Worth retrying.
-    Unreachable(reqwest::Error),
+    Unreachable(String),
     /// Deezer answered with an HTTP error, or with a body that could not be
     /// read as expected.
     Http(reqwest::Error),
@@ -187,12 +187,17 @@ pub struct RateLimited {
 
 impl From<reqwest::Error> for Error {
     fn from(error: reqwest::Error) -> Self {
-        if error.is_connect() || error.is_timeout() || error.is_request() || error.is_body() {
-            Self::Unreachable(error)
+        if is_network_loss(&error) {
+            Self::Unreachable(error.to_string())
         } else {
             Self::Http(error)
         }
     }
+}
+
+/// Whether `error` is the network failing rather than Deezer answering.
+fn is_network_loss(error: &reqwest::Error) -> bool {
+    error.is_connect() || error.is_timeout() || error.is_request() || error.is_body()
 }
 
 /// Without these, a connection that silently stops answering, as when the
@@ -281,7 +286,7 @@ impl Deezer {
         let license_token = session.license_token.clone();
         let max_quality = self.max_quality;
         Ok(async move {
-            let key = key.await.map_err(LoadError::NoKey)?;
+            let key = key.await?;
             let track_token = track_token.await?;
             let url = media
                 .media_url(&license_token, &track_token, max_quality)

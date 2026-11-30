@@ -75,6 +75,15 @@ struct Current {
     mix_due: Option<Instant>,
 }
 
+/// A Mix that could not be fetched for lack of network. It is asked for
+/// again even if its seed has ended meanwhile, so that the music resumes
+/// once the network is back.
+struct MixRetry {
+    queue: QueueId,
+    seed: Track,
+    send_at: Instant,
+}
+
 /// The next Track, loaded while the current one plays so that it starts
 /// without a wait. Held in memory only (ADR 0001).
 struct Prefetch {
@@ -129,6 +138,7 @@ pub struct App {
     queue: Option<Queue>,
     queue_id: QueueId,
     prefetch: Option<Prefetch>,
+    mix_retry: Option<MixRetry>,
     last_load: LoadId,
     connection: Connection,
     completions: (Sender<Completion>, Receiver<Completion>),
@@ -158,6 +168,7 @@ impl App {
             queue: None,
             queue_id: QueueId(0),
             prefetch: None,
+            mix_retry: None,
             last_load: LoadId(0),
             connection: Connection::Online,
             completions: channel(),
@@ -284,6 +295,7 @@ impl App {
         self.start_due_sign_in(now);
         self.start_due_load(now);
         self.follow_playback(now);
+        self.start_due_mix_retry(now);
         self.start_due_mix(now);
         self.start_due_prefetch(now);
         if let Some(query) = self.search.due_search(now) {
@@ -383,10 +395,23 @@ impl App {
     }
 
     fn track_loaded(&mut self, load: LoadId, media: Result<Vec<u8>, LoadError>) {
-        if let Some(prefetch) = &mut self.prefetch
-            && matches!(prefetch.media, Prefetched::Loading { load: loading, .. } if loading == load)
-        {
-            prefetch.media = Prefetched::Loaded(media);
+        let now = self.services.clock.now();
+        let is_prefetch = self.prefetch.as_ref().is_some_and(|prefetch| {
+            matches!(prefetch.media, Prefetched::Loading { load: loading, .. } if loading == load)
+        });
+        if is_prefetch {
+            let media = if let Err(LoadError::Failed(deezer::Error::Unreachable(_))) = media {
+                Prefetched::Loading {
+                    load,
+                    send_at: Some(self.network_lost(now)),
+                }
+            } else {
+                self.connection = Connection::Online;
+                Prefetched::Loaded(media)
+            };
+            if let Some(prefetch) = &mut self.prefetch {
+                prefetch.media = media;
+            }
             return;
         }
         let is_current = self.current.as_ref().is_some_and(|current| {
@@ -395,7 +420,6 @@ impl App {
         if !is_current {
             return;
         }
-        let now = self.services.clock.now();
         let status = if let Err(LoadError::Failed(deezer::Error::Unreachable(_))) = media {
             // The Track stays the one to play, and is loaded again once the
             // network is back.
@@ -424,9 +448,13 @@ impl App {
 
     /// Asks for a Mix seeded by the Track playing, once the Queue wants one.
     fn start_due_mix(&mut self, now: Instant) {
+        let offline_until = self.offline_until(now);
         let Account::SignedIn(session) = &self.account else {
             return;
         };
+        if self.mix_retry.is_some() {
+            return;
+        }
         let (Some(current), Some(queue)) = (&mut self.current, &self.queue) else {
             return;
         };
@@ -434,6 +462,10 @@ impl App {
             || !current.mix_due.is_some_and(|due| due <= now)
             || !queue.wants_mix()
         {
+            return;
+        }
+        if let Some(retry_at) = offline_until {
+            current.mix_due = Some(retry_at);
             return;
         }
         match self.services.deezer.mix(session, current.track.id) {
@@ -453,7 +485,56 @@ impl App {
         }
     }
 
+    /// Asks again for a Mix that could not be fetched for lack of network.
+    fn start_due_mix_retry(&mut self, now: Instant) {
+        let offline_until = self.offline_until(now);
+        let Account::SignedIn(session) = &self.account else {
+            return;
+        };
+        let Some(retry) = &mut self.mix_retry else {
+            return;
+        };
+        if retry.queue != self.queue_id {
+            self.mix_retry = None;
+            return;
+        }
+        if retry.send_at > now {
+            return;
+        }
+        if let Some(retry_at) = offline_until {
+            retry.send_at = retry_at;
+            return;
+        }
+        match self.services.deezer.mix(session, retry.seed.id) {
+            Ok(request) => {
+                let Some(MixRetry { queue, seed, .. }) = self.mix_retry.take() else {
+                    return;
+                };
+                self.spawn(async move {
+                    Completion::Mix {
+                        queue,
+                        seed,
+                        tracks: request.await,
+                    }
+                });
+            }
+            Err(limited) => retry.send_at = now + limited.retry_after,
+        }
+    }
+
     fn mix_arrived(&mut self, queue: QueueId, seed: Track, tracks: Result<Vec<Track>, LoadError>) {
+        if let Err(LoadError::Failed(deezer::Error::Unreachable(_))) = tracks {
+            let send_at = self.network_lost(self.services.clock.now());
+            if queue == self.queue_id {
+                self.mix_retry = Some(MixRetry {
+                    queue,
+                    seed,
+                    send_at,
+                });
+            }
+            return;
+        }
+        self.connection = Connection::Online;
         // A Mix that could not be fetched is asked for again with the next
         // Track; until then the Queue plays what it has.
         if let (Some(current_queue), Ok(tracks)) = (&mut self.queue, tracks)
@@ -465,6 +546,7 @@ impl App {
 
     /// Loads the next Track while the current one plays.
     fn start_due_prefetch(&mut self, now: Instant) {
+        let offline_until = self.offline_until(now);
         if !matches!(self.account, Account::SignedIn(_))
             || !matches!(
                 self.current,
@@ -502,6 +584,10 @@ impl App {
             return;
         };
         if !send_at.is_some_and(|due| due <= now) {
+            return;
+        }
+        if let Some(retry_at) = offline_until {
+            *send_at = Some(retry_at);
             return;
         }
         let Account::SignedIn(session) = &self.account else {

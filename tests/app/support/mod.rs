@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use odn::arl_store::ArlStore;
 use odn::config::ConfigFile;
-use odn::deezer::{Arl, Deezer, KeyFingerprint, StreamKeys};
+use odn::deezer::{Arl, Deezer, KeyFingerprint, KeySource, StreamKeys, WebPlayer};
 use odn::player::Player;
 use odn::ui::{App, Services};
 use ratatui::Terminal;
@@ -60,6 +60,8 @@ pub struct Launch {
     environment_arl: Option<&'static str>,
     account: Option<&'static str>,
     web_player_key: WebPlayerKey,
+    /// Whether the key comes from the real web player code instead.
+    web_player_served: bool,
     config_dir: TempDir,
     config: Option<&'static str>,
 }
@@ -76,6 +78,7 @@ impl Launch {
             environment_arl: None,
             account: None,
             web_player_key: WebPlayerKey::Test,
+            web_player_served: false,
             config_dir: TempDir::new(),
             config: None,
         }
@@ -92,6 +95,15 @@ impl Launch {
     pub fn web_player_key(self, web_player_key: WebPlayerKey) -> Self {
         Self {
             web_player_key,
+            ..self
+        }
+    }
+
+    /// The key is retrieved by the real web player code, from a page and a
+    /// script holding the test key that the fixture server stands in for.
+    pub fn web_player_served(self) -> Self {
+        Self {
+            web_player_served: true,
             ..self
         }
     }
@@ -166,6 +178,12 @@ impl Launch {
                 .save(&Arl::new(arl).expect("a well-formed test ARL"))
                 .expect("the test ARL is stored");
         }
+        let key_source: Box<dyn KeySource> = if self.web_player_served {
+            serve_web_player(&deezer);
+            Box::new(WebPlayer::new(&deezer.endpoints().private_api))
+        } else {
+            Box::new(self.web_player_key)
+        };
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
@@ -177,7 +195,7 @@ impl Launch {
                 deezer.endpoints(),
                 clock.clone(),
                 StreamKeys::new(
-                    Box::new(self.web_player_key),
+                    key_source,
                     KeyFingerprint::from_hex(media::TEST_KEY_FINGERPRINT)
                         .expect("a valid fingerprint"),
                     config.decryption_key,
@@ -207,6 +225,26 @@ impl Launch {
         harness.settle();
         harness
     }
+}
+
+/// Where the web player's page and script stand on the private API.
+const WEB_PLAYER_PAGE: &str = "/en/channels/explore";
+const WEB_PLAYER_SCRIPT: &str = "/js/app-web.test.js";
+
+fn serve_web_player(deezer: &FixtureServer) {
+    let script_url = format!("{}{WEB_PLAYER_SCRIPT}", deezer.endpoints().private_api);
+    deezer.serve_body(
+        Upstream::PrivateApi,
+        "GET",
+        WEB_PLAYER_PAGE,
+        format!("<script src=\"{script_url}\"></script>").into_bytes(),
+    );
+    deezer.serve_body(
+        Upstream::PrivateApi,
+        "GET",
+        WEB_PLAYER_SCRIPT,
+        media::web_player_script().into_bytes(),
+    );
 }
 
 /// How long the application may take to settle before a test gives up on

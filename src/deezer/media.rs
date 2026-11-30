@@ -131,7 +131,7 @@ impl MediaService {
             let media = response
                 .bytes()
                 .await
-                .map_err(|error| LoadError::Failed(Error::Unreachable(error)))?;
+                .map_err(|error| LoadError::Failed(Error::Unreachable(error.to_string())))?;
             Ok(media.to_vec())
         }
     }

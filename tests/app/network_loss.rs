@@ -4,8 +4,12 @@ use std::time::Duration;
 
 use ratatui::crossterm::event::KeyCode;
 
+use crate::mix::{
+    AROUND_THE_WORLD, MIX_CALL, next_line, serve_media_of, serve_refill, serve_track_and_mix,
+    starts_with_samples_of,
+};
 use crate::playing::{PAUSE, TRACK_SECONDS, play_first_result, serve_track};
-use crate::support::Harness;
+use crate::support::{Harness, Launch, Upstream};
 
 /// The playback screen's indicator.
 const OFFLINE: &str = "Offline";
@@ -174,4 +178,133 @@ fn the_player_never_crashes_on_a_network_error() {
     assert!(!harness.has_quit());
     let screen = harness.screen();
     assert!(screen.contains(OFFLINE), "{screen}");
+}
+
+#[test]
+fn a_mix_plays_on_through_an_outage_and_the_queue_carries_on_once_the_network_returns() {
+    let mut harness = Harness::launch();
+    let aerodynamic = serve_track_and_mix(&harness);
+    let around_the_world = serve_media_of(&harness, AROUND_THE_WORLD);
+    play_first_result(&mut harness);
+    serve_refill(&harness);
+    harness.deezer().go_offline();
+
+    // The Track started ends; the next one was already in memory.
+    harness.advance(Duration::from_secs(TRACK_SECONDS as u64 + 1));
+
+    let screen = harness.screen();
+    assert!(screen.contains(OFFLINE), "{screen}");
+    assert!(screen.contains("Aerodynamic"), "{screen}");
+    assert!(screen.contains("Playing"), "{screen}");
+    assert!(next_line(&harness).contains("Around the World"), "{screen}");
+    assert!(starts_with_samples_of(
+        &harness.audio().samples(),
+        &aerodynamic
+    ));
+
+    harness.advance(Duration::from_secs(10));
+    harness.deezer().come_back_online();
+    harness.advance(Duration::from_secs(5));
+
+    let screen = harness.screen();
+    assert!(!screen.contains(OFFLINE), "{screen}");
+    assert!(screen.contains("Aerodynamic"), "{screen}");
+    assert!(screen.contains("0:15"), "{screen}");
+    assert!(starts_with_samples_of(
+        &harness.audio().samples(),
+        &aerodynamic
+    ));
+
+    // Aerodynamic ends: the Queue goes on where it was, extended meanwhile.
+    harness.advance(Duration::from_secs(16));
+
+    let screen = harness.screen();
+    assert!(screen.contains("Around the World"), "{screen}");
+    assert!(!screen.contains("Loading"), "{screen}");
+    assert!(starts_with_samples_of(
+        &harness.audio().samples(),
+        &around_the_world
+    ));
+    assert!(next_line(&harness).contains("Digital Love"), "{screen}");
+}
+
+#[test]
+fn a_queued_track_reached_while_offline_waits_then_plays_from_its_start() {
+    let mut harness = Harness::launch();
+    serve_track_and_mix(&harness);
+    let around_the_world = serve_media_of(&harness, AROUND_THE_WORLD);
+    play_first_result(&mut harness);
+    harness.deezer().go_offline();
+    harness.press(KeyCode::Char('n'));
+
+    harness.press(KeyCode::Char('n'));
+
+    let screen = harness.screen();
+    assert!(screen.contains(OFFLINE), "{screen}");
+    assert!(screen.contains("Around the World"), "{screen}");
+    assert!(screen.contains("Loading"), "{screen}");
+    assert!(!screen.contains("unreachable"), "{screen}");
+
+    harness.deezer().come_back_online();
+    harness.advance(FIRST_RETRY);
+
+    let screen = harness.screen();
+    assert!(!screen.contains(OFFLINE), "{screen}");
+    assert!(screen.contains("Around the World"), "{screen}");
+    assert!(starts_with_samples_of(
+        &harness.audio().samples(),
+        &around_the_world
+    ));
+}
+
+#[test]
+fn a_mix_that_could_not_be_fetched_is_asked_again_once_the_network_returns() {
+    let mut harness = Harness::launch();
+    let aerodynamic = serve_track_and_mix(&harness);
+    harness
+        .deezer()
+        .hold(Upstream::PrivateApi, "POST", MIX_CALL);
+    play_first_result(&mut harness);
+    harness.deezer().go_offline();
+    harness
+        .deezer()
+        .release(Upstream::PrivateApi, "POST", MIX_CALL);
+
+    // The Queue runs out while the Mix cannot be fetched.
+    harness.advance(Duration::from_secs(TRACK_SECONDS as u64 + 1));
+    let screen = harness.screen();
+    assert!(screen.contains(OFFLINE), "{screen}");
+
+    harness.deezer().come_back_online();
+    harness.advance(FIRST_RETRY * 2);
+
+    let screen = harness.screen();
+    assert!(!screen.contains(OFFLINE), "{screen}");
+    assert!(screen.contains("Aerodynamic"), "{screen}");
+    assert!(starts_with_samples_of(
+        &harness.audio().samples(),
+        &aerodynamic
+    ));
+}
+
+#[test]
+fn a_stream_key_out_of_reach_shows_offline_and_is_retried() {
+    let mut harness = Launch::signed_in()
+        .web_player_served()
+        .size(200, 30)
+        .start();
+    let media = serve_track(&harness);
+
+    start_the_first_result_offline(&mut harness);
+
+    let screen = harness.screen();
+    assert!(screen.contains(OFFLINE), "{screen}");
+    assert!(!screen.contains("Deezer changed"), "{screen}");
+
+    harness.deezer().come_back_online();
+    harness.advance(FIRST_RETRY);
+
+    let screen = harness.screen();
+    assert!(!screen.contains(OFFLINE), "{screen}");
+    assert!(starts_with_samples_of(&harness.audio().samples(), &media));
 }

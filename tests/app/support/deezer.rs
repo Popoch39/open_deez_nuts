@@ -341,6 +341,10 @@ async fn serve(stream: TcpStream, shared: Arc<Shared>) {
     }
 
     let response = route(&shared, method, &full_target, headers, body).await;
+    // The network went down while the request waited for its answer.
+    if shared.refuses_connection() {
+        return;
+    }
     let (status, Response { body, headers }) = match response {
         Some(response) => ("200 OK", response),
         None => (
