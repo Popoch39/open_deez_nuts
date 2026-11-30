@@ -444,16 +444,18 @@ impl App {
         }
         let now = self.services.clock.now();
         let now_playing = self.current.as_ref().and_then(|current| {
-            let state = match &current.status {
-                Status::Loading { .. } => playback_screen::State::Loading,
-                Status::Playing => {
-                    playback_screen::State::Playing(self.services.player.progress(now)?)
-                }
-                Status::Failed(message) => playback_screen::State::Failed(message),
+            let (state, heard_audio) = match &current.status {
+                Status::Loading { .. } => (playback_screen::State::Loading, None),
+                Status::Playing => (
+                    playback_screen::State::Playing(self.services.player.progress(now)?),
+                    self.services.player.heard_audio(now),
+                ),
+                Status::Failed(message) => (playback_screen::State::Failed(message), None),
             };
             Some(NowPlaying {
                 track: &current.track,
                 state,
+                heard_audio,
             })
         });
         playback_screen::render(frame, main, now_playing.as_ref());

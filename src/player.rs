@@ -2,16 +2,21 @@
 
 mod decoder;
 mod sound_card;
+mod spectrum;
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::time::{Duration, Instant};
 
 use decoder::Decoder;
 pub use sound_card::SoundCard;
+pub use spectrum::spectrum;
 
 /// How far ahead of what is heard the output is fed, so that it never runs
 /// dry between two updates.
 const LEAD: Duration = Duration::from_secs(1);
+/// How many frames of what is being heard the Visualizer analyses.
+const HEARD_WINDOW: usize = 2048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AudioFormat {
@@ -86,6 +91,15 @@ pub struct Heard {
     pub pauses: u32,
 }
 
+/// The audio being heard right now, mixed down to mono, for the
+/// Visualizer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeardAudio {
+    /// The latest samples heard, oldest first.
+    pub samples: Vec<f32>,
+    pub sample_rate: u32,
+}
+
 pub struct Player {
     sink: Box<dyn AudioSink>,
     playback: Option<Playback>,
@@ -102,6 +116,10 @@ struct Playback {
     exhausted: bool,
     position: Position,
     pauses: u32,
+    /// The latest frames handed to the output, in mono. The output is fed
+    /// ahead of what is heard, so this reaches back far enough to hold the
+    /// window being heard.
+    handed: VecDeque<f32>,
 }
 
 enum Position {
@@ -138,6 +156,7 @@ impl Player {
             exhausted: false,
             position: Position::Running { since: now },
             pauses: 0,
+            handed: VecDeque::new(),
         });
         self.update(now)
     }
@@ -173,6 +192,7 @@ impl Player {
             } else {
                 self.sink.play(&samples).map_err(PlayError::Output)?;
                 playback.fed_frames += samples.len() as u64 / channels;
+                playback.remember_handed(&samples);
             }
         }
         if playback.exhausted && elapsed >= playback.fed_duration() {
@@ -213,6 +233,23 @@ impl Player {
         })
     }
 
+    /// What is being heard at `now`; `None` when nothing is, as while paused.
+    pub fn heard_audio(&self, now: Instant) -> Option<HeardAudio> {
+        let playback = self.playback.as_ref()?;
+        let Position::Running { .. } = playback.position else {
+            return None;
+        };
+        let heard_frames =
+            frames_in(playback.elapsed(now), playback.format.sample_rate).min(playback.fed_frames);
+        let first_handed = playback.fed_frames - playback.handed.len() as u64;
+        let end = usize::try_from(heard_frames.saturating_sub(first_handed)).unwrap_or(0);
+        let start = end.saturating_sub(HEARD_WINDOW);
+        Some(HeardAudio {
+            samples: playback.handed.range(start..end).copied().collect(),
+            sample_rate: playback.format.sample_rate,
+        })
+    }
+
     /// Stops the music, as when the player is closed or another Track is
     /// about to start.
     pub fn stop(&mut self, now: Instant) {
@@ -247,6 +284,22 @@ impl Playback {
         } else {
             elapsed
         }
+    }
+
+    fn remember_handed(&mut self, samples: &[f32]) {
+        let channels = usize::from(self.format.channels);
+        self.handed.extend(
+            samples
+                .chunks(channels)
+                .map(|frame| frame.iter().sum::<f32>() / channels as f32),
+        );
+        // Room for everything fed ahead of what is heard, however far a
+        // packet overshoots, plus the window being heard.
+        let kept = usize::try_from(2 * frames_in(LEAD, self.format.sample_rate))
+            .unwrap_or(usize::MAX)
+            + HEARD_WINDOW;
+        let excess = self.handed.len().saturating_sub(kept);
+        self.handed.drain(..excess);
     }
 
     fn fed_duration(&self) -> Duration {
