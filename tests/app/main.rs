@@ -5,6 +5,7 @@
 mod support;
 
 mod harness;
+mod network_loss;
 mod playback_screen;
 mod playing;
 mod quitting;

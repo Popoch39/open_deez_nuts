@@ -15,7 +15,7 @@ pub struct PublicApi {
 impl PublicApi {
     pub fn new(base_url: String) -> Self {
         Self {
-            http: reqwest::Client::new(),
+            http: super::http_client(),
             base_url,
         }
     }

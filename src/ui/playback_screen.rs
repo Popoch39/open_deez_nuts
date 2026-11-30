@@ -27,15 +27,25 @@ pub enum State<'a> {
 /// Columns kept clear on each side of the details and the progress bar.
 const MARGIN: u16 = 4;
 
-pub fn render(frame: &mut Frame, area: Rect, now_playing: Option<&NowPlaying<'_>>) {
+/// `offline`: Deezer could not be reached the last time it was asked.
+pub fn render(frame: &mut Frame, area: Rect, now_playing: Option<&NowPlaying<'_>>, offline: bool) {
     let accent = theme::DEFAULT_ACCENT;
-    let block = Block::bordered()
+    let mut block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(theme::border())
         .title(Span::styled(
             format!(" {} Now Playing ", icons::MUSIC),
             theme::title(accent),
         ));
+    if offline {
+        block = block.title(
+            Line::styled(
+                format!(" {} Offline ", icons::OFFLINE),
+                theme::title(theme::RED),
+            )
+            .right_aligned(),
+        );
+    }
     let inner = block.inner(area);
     frame.render_widget(block, area);
 

@@ -80,6 +80,11 @@ struct State {
     /// The route of each request received on a held route and not answered
     /// yet.
     held_requests: Vec<Route>,
+    /// Whether connections are closed unanswered, as when the network is
+    /// down.
+    offline: bool,
+    /// Connections closed unanswered while offline.
+    refused_connections: usize,
 }
 
 struct Shared {
@@ -116,7 +121,11 @@ impl FixtureServer {
         let server = shared.clone();
         runtime.spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(serve(stream, server.clone()));
+                if server.refuses_connection() {
+                    drop(stream);
+                } else {
+                    tokio::spawn(serve(stream, server.clone()));
+                }
             }
         });
         Self {
@@ -207,6 +216,22 @@ impl FixtureServer {
         }
     }
 
+    /// Cuts the network: from now on every connection is closed before
+    /// anything is answered, until [`Self::come_back_online`].
+    pub fn go_offline(&self) {
+        self.lock().offline = true;
+    }
+
+    pub fn come_back_online(&self) {
+        self.lock().offline = false;
+    }
+
+    /// Connections closed unanswered while offline: one per attempt to
+    /// reach Deezer.
+    pub fn refused_connections(&self) -> usize {
+        self.lock().refused_connections
+    }
+
     /// Requests received and held back, not answered yet.
     pub fn held_requests(&self) -> usize {
         self.lock().held_requests.len()
@@ -245,6 +270,16 @@ pub fn read_fixture(fixture: &str) -> Vec<u8> {
 impl Shared {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().expect("fixture server lock poisoned")
+    }
+
+    /// Whether a new connection must be closed unanswered, counting it if
+    /// so.
+    fn refuses_connection(&self) -> bool {
+        let mut state = self.lock();
+        if state.offline {
+            state.refused_connections += 1;
+        }
+        state.offline
     }
 }
 

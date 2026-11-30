@@ -58,7 +58,11 @@ pub struct Track {
 
 #[derive(Debug)]
 pub enum Error {
-    /// Deezer could not be reached, or answered with an HTTP error.
+    /// Deezer could not be reached: the network is down, or the connection
+    /// dropped before the answer was complete. Worth retrying.
+    Unreachable(reqwest::Error),
+    /// Deezer answered with an HTTP error, or with a body that could not be
+    /// read as expected.
     Http(reqwest::Error),
     /// Deezer answered with an error of its own in the response body.
     Api { code: u32, message: String },
@@ -67,7 +71,8 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Http(error) => write!(formatter, "Deezer is unreachable: {error}"),
+            Self::Unreachable(error) => write!(formatter, "Deezer is unreachable: {error}"),
+            Self::Http(error) => write!(formatter, "Deezer answered with an error: {error}"),
             Self::Api { code, message } => {
                 write!(formatter, "Deezer refused the request ({code}): {message}")
             }
@@ -167,7 +172,7 @@ impl From<reqwest::Error> for LoadError {
         if error.is_decode() {
             Self::Changed(format!("unexpected response: {error}"))
         } else {
-            Self::Failed(Error::Http(error))
+            Self::Failed(Error::from(error))
         }
     }
 }
@@ -181,8 +186,28 @@ pub struct RateLimited {
 
 impl From<reqwest::Error> for Error {
     fn from(error: reqwest::Error) -> Self {
-        Self::Http(error)
+        if error.is_connect() || error.is_timeout() || error.is_request() || error.is_body() {
+            Self::Unreachable(error)
+        } else {
+            Self::Http(error)
+        }
     }
+}
+
+/// Without these, a connection that silently stops answering, as when the
+/// network goes away mid-request, would hang a request forever instead of
+/// failing so that it can be retried. There is no overall timeout: a whole
+/// media file can take a while to download.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The HTTP client every call to Deezer goes through.
+fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(READ_TIMEOUT)
+        .build()
+        .expect("the HTTP client configuration is valid")
 }
 
 /// The one entry point to Deezer for the rest of the application.

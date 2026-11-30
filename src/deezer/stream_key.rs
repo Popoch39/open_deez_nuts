@@ -180,7 +180,7 @@ impl WebPlayer {
     /// `private_api` is the web player's base URL, as in `Endpoints`.
     pub fn new(private_api: &str) -> Self {
         Self {
-            http: reqwest::Client::new(),
+            http: super::http_client(),
             page_url: format!("{private_api}/en/channels/explore"),
         }
     }

@@ -59,6 +59,8 @@ enum Results {
     Loading,
     Loaded(Vec<Track>),
     Failed(String),
+    /// Deezer could not be reached; the query waits for the network.
+    Offline,
 }
 
 impl SearchPopup {
@@ -167,6 +169,18 @@ impl SearchPopup {
         self.results = Results::Loading;
     }
 
+    /// Deezer is unreachable: the pending query, if any, is sent at
+    /// `retry_at` instead, and the results say why they are not coming.
+    pub fn search_offline(&mut self, retry_at: Instant) {
+        self.send_at = Some(retry_at);
+        self.results = Results::Offline;
+    }
+
+    /// Whether `search` is the last one sent, whose response may be shown.
+    pub fn is_latest(&self, search: SearchId) -> bool {
+        search == self.latest
+    }
+
     pub fn receive(&mut self, search: SearchId, result: Result<Vec<Track>, deezer::Error>) {
         if search != self.latest {
             return;
@@ -253,6 +267,16 @@ impl SearchPopup {
                 format!("{CARD_MARGIN}{message}"),
                 theme::dimmed(),
             )],
+            Results::Offline => vec![
+                Line::styled(
+                    format!("{CARD_MARGIN}{} Offline", icons::OFFLINE),
+                    theme::title(theme::RED),
+                ),
+                Line::styled(
+                    format!("{CARD_MARGIN}Results will appear once Deezer is reachable again"),
+                    theme::dimmed(),
+                ),
+            ],
         };
         frame.render_widget(Paragraph::new(lines), area);
     }
