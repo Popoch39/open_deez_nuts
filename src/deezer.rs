@@ -164,6 +164,10 @@ pub enum LoadError {
     Changed(String),
     /// No stream key could be found to decrypt the media with.
     NoKey(KeyError),
+    /// Deezer no longer accepts the session: either it went stale, or the
+    /// ARL it was opened with expired or was revoked. Checking the ARL again
+    /// tells which.
+    SessionExpired,
 }
 
 impl From<reqwest::Error> for LoadError {
@@ -270,6 +274,16 @@ impl Deezer {
     {
         self.take_request_slots(1)?;
         Ok(self.private_api.check_account(arl))
+    }
+
+    /// Checks the session's ARL again, for a fresh session once Deezer no
+    /// longer accepts this one. Fails as signing in does.
+    pub fn renew(
+        &self,
+        session: &Session,
+    ) -> Result<impl Future<Output = Result<Session, SignInError>> + Send + 'static, RateLimited>
+    {
+        self.sign_in(&session.arl)
     }
 
     /// Fetches the media of Track `track_id` and decrypts it, in memory

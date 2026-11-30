@@ -47,6 +47,7 @@ pub struct Services {
 enum Completion {
     Search(SearchId, Result<Vec<Track>, deezer::Error>),
     SignIn(Result<Session, SignInError>),
+    Renewal(Result<Session, SignInError>),
     TrackLoaded(LoadId, Result<LoadedTrack, LoadError>),
     ListenReported,
     Mix {
@@ -59,6 +60,19 @@ enum Completion {
 enum Account {
     SignedOut(SignInScreen),
     SignedIn(Session),
+    /// Deezer refused the session; the ARL is checked again to tell a stale
+    /// session from an ARL that expired or was revoked. Nothing else is sent
+    /// meanwhile.
+    Renewing {
+        session: Session,
+        /// When the check is due to be sent; `None` once it has been.
+        send_at: Option<Instant>,
+    },
+    /// Deezer no longer accepts the ARL. The Track playing finishes from
+    /// memory, then the sign-in screen comes back with `problem`.
+    Expired {
+        problem: String,
+    },
 }
 
 /// Identifies one Track load, so that a load overtaken by a later Enter is
@@ -137,6 +151,15 @@ enum Direction {
 const MIN_WIDTH: u16 = 60;
 const MIN_HEIGHT: u16 = 16;
 
+/// The least time between two checks of the ARL after Deezer refused the
+/// session, so that a session refused again right after its renewal is not
+/// renewed in a loop. Also the wait before retrying a check that failed.
+const RENEWAL_INTERVAL: Duration = Duration::from_secs(10);
+
+const ARL_EXPIRED: &str = "Deezer no longer accepts your ARL: it expired or was revoked. Paste a fresh one to carry on where you were.";
+const NO_LONGER_PAID: &str =
+    "Your Deezer account is no longer on a paid offer: a paid Deezer subscription is required.";
+
 pub struct App {
     services: Services,
     account: Account,
@@ -152,6 +175,8 @@ pub struct App {
     /// Queue they came from, for "previous" to step back through.
     played: Vec<Played>,
     last_load: LoadId,
+    /// When the ARL was last checked again after Deezer refused the session.
+    last_renewal: Option<Instant>,
     /// Listens waiting to be sent, oldest first.
     pending_listens: VecDeque<Listen>,
     /// Until when the rate limit holds pending Listens back.
@@ -204,6 +229,7 @@ impl App {
             prefetch: None,
             played: Vec::new(),
             last_load: LoadId(0),
+            last_renewal: None,
             pending_listens: VecDeque::new(),
             listens_postponed_until: None,
             listens_in_flight: 0,
@@ -431,6 +457,7 @@ impl App {
             match completion {
                 Completion::Search(search, result) => self.search.receive(search, result),
                 Completion::SignIn(verdict) => self.sign_in_finished(verdict),
+                Completion::Renewal(verdict) => self.renewal_finished(verdict),
                 Completion::TrackLoaded(load, loaded) => self.track_loaded(load, loaded),
                 Completion::ListenReported => self.listens_in_flight -= 1,
                 Completion::Mix {
@@ -442,6 +469,7 @@ impl App {
         }
         let now = self.services.clock.now();
         self.start_due_sign_in(now);
+        self.start_due_renewal(now);
         self.start_due_load(now);
         self.follow_playback(now);
         self.start_due_mix(now);
@@ -474,6 +502,59 @@ impl App {
         }
     }
 
+    /// Deezer refused the session: checks the ARL again before anything
+    /// else is sent.
+    fn session_expired(&mut self, now: Instant) {
+        let Account::SignedIn(session) = &self.account else {
+            return;
+        };
+        let send_at = self
+            .last_renewal
+            .map_or(now, |last| now.max(last + RENEWAL_INTERVAL));
+        self.account = Account::Renewing {
+            session: session.clone(),
+            send_at: Some(send_at),
+        };
+    }
+
+    fn start_due_renewal(&mut self, now: Instant) {
+        let Account::Renewing { session, send_at } = &mut self.account else {
+            return;
+        };
+        if !send_at.is_some_and(|due| due <= now) {
+            return;
+        }
+        match self.services.deezer.renew(session) {
+            Ok(request) => {
+                *send_at = None;
+                self.last_renewal = Some(now);
+                self.spawn(async move { Completion::Renewal(request.await) });
+            }
+            Err(limited) => *send_at = Some(now + limited.retry_after),
+        }
+    }
+
+    fn renewal_finished(&mut self, verdict: Result<Session, SignInError>) {
+        let Account::Renewing { send_at, .. } = &mut self.account else {
+            return;
+        };
+        self.account = match verdict {
+            Ok(session) => Account::SignedIn(session),
+            Err(SignInError::Rejected) => Account::Expired {
+                problem: ARL_EXPIRED.to_owned(),
+            },
+            Err(SignInError::FreeAccount) => Account::Expired {
+                problem: NO_LONGER_PAID.to_owned(),
+            },
+            // Not being able to check the ARL says nothing about it: it is
+            // checked again later, and the Listener is not signed out.
+            Err(SignInError::Failed(_)) => {
+                *send_at = Some(self.services.clock.now() + RENEWAL_INTERVAL);
+                return;
+            }
+        };
+    }
+
     fn start_due_load(&mut self, now: Instant) {
         let Account::SignedIn(session) = &self.account else {
             return;
@@ -500,6 +581,15 @@ impl App {
     }
 
     fn track_loaded(&mut self, load: LoadId, loaded: Result<LoadedTrack, LoadError>) {
+        let now = self.services.clock.now();
+        if matches!(loaded, Err(LoadError::SessionExpired)) {
+            // Sent again once there is a session Deezer accepts.
+            if let Some(send_at) = self.load_send_at(load) {
+                *send_at = Some(now);
+            }
+            self.session_expired(now);
+            return;
+        }
         if let Some(prefetch) = &mut self.prefetch
             && matches!(prefetch.media, Prefetched::Loading { load: loading, .. } if loading == load)
         {
@@ -512,11 +602,37 @@ impl App {
         if !is_current {
             return;
         }
-        let now = self.services.clock.now();
         let (status, listening) = self.play(loaded, now);
         if let Some(current) = &mut self.current {
             current.status = status;
             current.listening = listening;
+        }
+    }
+
+    /// When load `load` is due to be sent, if it is still wanted.
+    fn load_send_at(&mut self, load: LoadId) -> Option<&mut Option<Instant>> {
+        if let Some(Prefetch {
+            media:
+                Prefetched::Loading {
+                    load: loading,
+                    send_at,
+                },
+            ..
+        }) = &mut self.prefetch
+            && *loading == load
+        {
+            return Some(send_at);
+        }
+        match &mut self.current {
+            Some(Current {
+                status:
+                    Status::Loading {
+                        load: loading,
+                        send_at,
+                    },
+                ..
+            }) if *loading == load => Some(send_at),
+            _ => None,
         }
     }
 
@@ -577,6 +693,17 @@ impl App {
     }
 
     fn mix_arrived(&mut self, queue: QueueId, seed: Track, tracks: Result<Vec<Track>, LoadError>) {
+        if matches!(tracks, Err(LoadError::SessionExpired)) && queue == self.queue_id {
+            let now = self.services.clock.now();
+            // Asked for again once there is a session Deezer accepts.
+            if let Some(current) = &mut self.current
+                && current.track.id == seed.id
+            {
+                current.mix_due = Some(now);
+            }
+            self.session_expired(now);
+            return;
+        }
         // A Mix that could not be fetched is asked for again with the next
         // Track; until then the Queue plays what it has.
         if let (Some(current_queue), Ok(tracks)) = (&mut self.queue, tracks)
@@ -658,6 +785,21 @@ impl App {
                 self.listen_ended(next);
                 self.leave_current();
             }
+        }
+        if let Account::Expired { problem } = &self.account {
+            // The Queue stays as it is, to carry on with its next Track once
+            // the Listener has signed in again.
+            let playing = matches!(
+                self.current,
+                Some(Current {
+                    status: Status::Playing,
+                    ..
+                })
+            );
+            if !playing {
+                self.account = Account::SignedOut(SignInScreen::with_problem(problem.clone()));
+            }
+            return;
         }
         if self.current.is_none() {
             self.play_next(now);
@@ -846,6 +988,7 @@ fn load_failure(error: LoadError, config_path: &Path) -> String {
         LoadError::Failed(error) => format!("Playback could not start. {error}"),
         LoadError::Unavailable(reason) => format!("This Track cannot be played: {reason}"),
         LoadError::Changed(what) => deezer_changed(&what),
+        LoadError::SessionExpired => ARL_EXPIRED.to_owned(),
         LoadError::NoKey(KeyError {
             retrieval,
             configured,
