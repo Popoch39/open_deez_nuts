@@ -23,7 +23,7 @@ const SOMETHING_ABOUT_US: u64 = 3135561;
 /// Long enough for a test to skip through Mix Tracks before they end.
 const MIX_TRACK_SECONDS: usize = 30;
 /// Long enough for every request held back by the rate limit to be sent.
-const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(10);
+pub(crate) const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(10);
 
 /// Serves the media of Track `track_id` under a track token and a CDN path
 /// of its own, so that each Track decodes to its own samples.

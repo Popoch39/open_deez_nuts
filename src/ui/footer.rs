@@ -27,6 +27,10 @@ pub fn playback_keys(playing: bool, next: bool) -> Vec<KeyHint> {
             key: "←→",
             action: "Seek",
         },
+        KeyHint {
+            key: "p",
+            action: "Previous",
+        },
     ];
     playing
         .then_some(playing_keys)

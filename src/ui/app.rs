@@ -92,6 +92,13 @@ struct MixRetry {
     send_at: Instant,
 }
 
+/// A Track played before the current one, with where it was played from
+/// for the Listen of its replay.
+struct Played {
+    track: Track,
+    context: ListenContext,
+}
+
 /// What the Listen of a Track that started playing needs from its start.
 struct Listening {
     since: SystemTime,
@@ -142,6 +149,9 @@ const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 
 /// How far one key press moves within the Track.
 const SEEK_STEP: Duration = Duration::from_secs(5);
+/// Once the current Track has played this long, "previous" restarts it
+/// instead of stepping back, as in other players.
+const RESTART_AFTER: Duration = Duration::from_secs(3);
 
 enum Direction {
     Backward,
@@ -163,6 +173,9 @@ pub struct App {
     queue_context: Option<ListenContext>,
     prefetch: Option<Prefetch>,
     mix_retry: Option<MixRetry>,
+    /// The Tracks played before the current one, oldest first, whatever
+    /// Queue they came from, for "previous" to step back through.
+    played: Vec<Played>,
     last_load: LoadId,
     connection: Connection,
     /// Listens waiting to be sent, oldest first.
@@ -215,6 +228,7 @@ impl App {
             queue_context: None,
             prefetch: None,
             mix_retry: None,
+            played: Vec::new(),
             last_load: LoadId(0),
             connection: Connection::Online,
             pending_listens: VecDeque::new(),
@@ -274,6 +288,7 @@ impl App {
                 KeyCode::Char('/') => self.search.open(),
                 KeyCode::Char(' ') => self.services.player.toggle_pause(now),
                 KeyCode::Char('n') => self.play_next(now),
+                KeyCode::Char('p') => self.previous(now),
                 KeyCode::Left | KeyCode::Char('h') => self.seek(Direction::Backward, now),
                 KeyCode::Right | KeyCode::Char('l') => self.seek(Direction::Forward, now),
                 KeyCode::Char('+') => {
@@ -308,6 +323,7 @@ impl App {
             Some(prefetch) if prefetch.track.id == track.id => {
                 self.services.player.stop(now);
                 self.listen_ended(Some(track.id));
+                self.leave_current();
                 let (status, listening) = match prefetch.media {
                     Prefetched::Loading { load, send_at } => {
                         (Status::Loading { load, send_at }, None)
@@ -324,6 +340,34 @@ impl App {
             }
             _ => self.start(track, context, now),
         }
+    }
+
+    /// Restarts the current Track once it has played for a while, or when
+    /// nothing was played before it; otherwise steps back to the Track
+    /// played before it, keeping the current one up next.
+    fn previous(&mut self, now: Instant) {
+        let elapsed = self
+            .current
+            .as_ref()
+            .filter(|current| matches!(current.status, Status::Playing))
+            .and_then(|_| self.services.player.progress(now))
+            .map(|progress| progress.elapsed);
+        if elapsed.is_some_and(|elapsed| elapsed > RESTART_AFTER) || self.played.is_empty() {
+            if elapsed.is_some() {
+                let result = self.services.player.seek(Duration::ZERO, now);
+                self.playback_failed(result);
+            }
+            return;
+        }
+        let Some(Played { track, context }) = self.played.pop() else {
+            return;
+        };
+        self.services.player.stop(now);
+        self.listen_ended(Some(track.id));
+        if let (Some(current), Some(queue)) = (self.current.take(), &mut self.queue) {
+            queue.put_back(current.track);
+        }
+        self.start(track, context, now);
     }
 
     fn seek(&mut self, direction: Direction, now: Instant) {
@@ -362,6 +406,7 @@ impl App {
     fn start(&mut self, track: Track, context: ListenContext, now: Instant) {
         self.services.player.stop(now);
         self.listen_ended(Some(track.id));
+        self.leave_current();
         self.current = Some(Current {
             track,
             context,
@@ -372,6 +417,19 @@ impl App {
             },
             mix_due: Some(now),
         });
+    }
+
+    /// Lets go of the current Track, remembering it if it was played.
+    fn leave_current(&mut self) {
+        if let Some(Current {
+            track,
+            context,
+            status: Status::Playing,
+            ..
+        }) = self.current.take()
+        {
+            self.played.push(Played { track, context });
+        }
     }
 
     fn new_load(&mut self) -> LoadId {
@@ -743,7 +801,7 @@ impl App {
                     .and_then(Queue::next)
                     .map(|next| next.id);
                 self.listen_ended(next);
-                self.current = None;
+                self.leave_current();
             }
         }
         if self.current.is_none() {
