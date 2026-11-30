@@ -785,6 +785,12 @@ impl App {
         let Account::SignedIn(session) = &self.account else {
             return;
         };
+        // A failed report is not retried, so Listens wait until another
+        // request has found Deezer reachable again rather than serve as a
+        // retry themselves.
+        if matches!(self.connection, Connection::Offline { .. }) {
+            return;
+        }
         if self
             .listens_postponed_until
             .is_some_and(|until| now < until)

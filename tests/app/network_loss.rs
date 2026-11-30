@@ -4,11 +4,12 @@ use std::time::Duration;
 
 use ratatui::crossterm::event::KeyCode;
 
+use crate::listens::{accept_listens, listens};
 use crate::mix::{
     AROUND_THE_WORLD, MIX_CALL, next_line, serve_media_of, serve_refill, serve_track_and_mix,
     starts_with_samples_of,
 };
-use crate::playing::{PAUSE, TRACK_SECONDS, play_first_result, serve_track};
+use crate::playing::{PAUSE, TRACK_ID, TRACK_SECONDS, play_first_result, serve_track};
 use crate::support::{Harness, Launch, Upstream};
 
 /// The playback screen's indicator.
@@ -313,3 +314,27 @@ fn a_stream_key_out_of_reach_shows_offline_and_is_retried() {
     assert!(starts_with_samples_of(&harness.audio().samples(), &media));
 }
 
+#[test]
+fn a_listen_due_while_offline_waits_and_is_reported_once_the_network_returns() {
+    let mut harness = Harness::launch();
+    serve_track(&harness);
+    accept_listens(&harness);
+    play_first_result(&mut harness);
+    harness.deezer().go_offline();
+    harness.press(KeyCode::Char('/'));
+    type_text(&mut harness, "x");
+    harness.press(KeyCode::Backspace);
+    harness.advance(PAUSE);
+    harness.press(KeyCode::Esc);
+
+    // The Track ends while Deezer is out of reach.
+    harness.advance(Duration::from_secs(TRACK_SECONDS as u64));
+    assert!(harness.screen().contains(OFFLINE));
+
+    harness.deezer().come_back_online();
+    harness.advance(RATE_LIMIT_WINDOW);
+
+    let listens = listens(&harness);
+    assert_eq!(listens.len(), 1, "{listens:?}");
+    assert_eq!(listens[0]["media"]["id"], TRACK_ID.to_string());
+}
