@@ -1,7 +1,7 @@
 use std::io;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use odn::arl_store::{ARL_VARIABLE, ArlStore};
 use odn::clock::SystemClock;
@@ -16,6 +16,9 @@ use ratatui::crossterm::execute;
 
 /// How long to wait for input before drawing again.
 const FRAME_INTERVAL: Duration = Duration::from_millis(50);
+
+/// How long closing waits for Listens still on their way to Deezer.
+const LISTEN_GRACE: Duration = Duration::from_secs(3);
 
 const USAGE: &str = "Usage: odn [logout]";
 
@@ -60,7 +63,7 @@ fn play() -> io::Result<()> {
         KeyFingerprint::production(),
         config.decryption_key,
     );
-    let app = App::new(Services {
+    let mut app = App::new(Services {
         clock: clock.clone(),
         deezer: Deezer::new(endpoints, clock, stream_keys).with_max_quality(config.max_quality),
         player: Player::new(Box::new(SoundCard::new())),
@@ -77,13 +80,25 @@ fn play() -> io::Result<()> {
     let terminal = ratatui::init();
     // So that a pasted ARL arrives in one piece, and a line break copied
     // with it does not submit it.
-    let result = execute!(io::stdout(), EnableBracketedPaste).and_then(|()| run(terminal, app));
+    let result =
+        execute!(io::stdout(), EnableBracketedPaste).and_then(|()| run(terminal, &mut app));
     let disabled = execute!(io::stdout(), DisableBracketedPaste);
     ratatui::restore();
+    finish_reporting_listens(&mut app);
     result.and(disabled)
 }
 
-fn run(mut terminal: DefaultTerminal, mut app: App) -> io::Result<()> {
+/// Gives the Listen of the Track playing at quit time a moment to reach
+/// Deezer, as the web player reports one when its page is closed.
+fn finish_reporting_listens(app: &mut App) {
+    let deadline = Instant::now() + LISTEN_GRACE;
+    while app.is_reporting_listens() && Instant::now() < deadline {
+        app.update();
+        std::thread::sleep(FRAME_INTERVAL);
+    }
+}
+
+fn run(mut terminal: DefaultTerminal, app: &mut App) -> io::Result<()> {
     while !app.has_quit() {
         app.update();
         terminal.draw(|frame| app.render(frame))?;

@@ -17,6 +17,8 @@ const OFFLINE: &str = "Offline";
 const SEARCH_OFFLINE: &str = "Results will appear once Deezer is reachable again";
 /// How long the player waits before its first retry.
 const FIRST_RETRY: Duration = Duration::from_secs(2);
+/// Long enough for every request held back by the rate limit to be sent.
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(10);
 /// Short of a retry, to check that nothing was sent early.
 const JUST_BEFORE: Duration = Duration::from_millis(100);
 
@@ -246,7 +248,9 @@ fn a_queued_track_reached_while_offline_waits_then_plays_from_its_start() {
     assert!(!screen.contains("unreachable"), "{screen}");
 
     harness.deezer().come_back_online();
-    harness.advance(FIRST_RETRY);
+    // Long enough for the retry and for the rate limit, which the skips
+    // and their Listens have used up.
+    harness.advance(RATE_LIMIT_WINDOW);
 
     let screen = harness.screen();
     assert!(!screen.contains(OFFLINE), "{screen}");
@@ -308,3 +312,4 @@ fn a_stream_key_out_of_reach_shows_offline_and_is_retried() {
     assert!(!screen.contains(OFFLINE), "{screen}");
     assert!(starts_with_samples_of(&harness.audio().samples(), &media));
 }
+

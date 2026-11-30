@@ -88,6 +88,11 @@ impl SearchPopup {
         self.focus = Focus::Field;
     }
 
+    /// The query the shown results answer.
+    pub fn searched(&self) -> &str {
+        &self.searched
+    }
+
     /// The keys available in the part of the popup that has focus.
     pub fn key_hints(&self) -> Vec<KeyHint> {
         match self.focus {

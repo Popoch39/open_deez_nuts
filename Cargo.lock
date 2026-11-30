@@ -1562,6 +1562,7 @@ dependencies = [
  "reqwest",
  "rustfft",
  "serde",
+ "serde_json",
  "sha2 0.11.3",
  "symphonia",
  "tokio",

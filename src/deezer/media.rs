@@ -31,7 +31,7 @@ impl Quality {
     }
 
     /// What the media service calls it.
-    fn format(self) -> &'static str {
+    pub(super) fn format(self) -> &'static str {
         match self {
             Self::Flac => "FLAC",
             Self::Mp3_320 => "MP3_320",
@@ -62,7 +62,7 @@ impl MediaService {
         license_token: &str,
         track_token: &str,
         max_quality: Quality,
-    ) -> impl Future<Output = Result<String, LoadError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(String, Quality), LoadError>> + Send + 'static {
         let formats: Vec<&'static str> = max_quality.and_below().map(Quality::format).collect();
         let request = self
             .http
@@ -96,24 +96,28 @@ impl MediaService {
                 ))
             })?;
             // A format above the cap would break the Listener's setting.
-            if !formats.contains(&media.format.as_str()) {
+            let Some(quality) = max_quality
+                .and_below()
+                .find(|quality| quality.format() == media.format)
+            else {
                 return Err(LoadError::Changed(format!(
                     "the media service served {}, which was not asked for",
                     media.format
                 )));
-            }
+            };
             if media.cipher.kind != CIPHER {
                 return Err(LoadError::Changed(format!(
                     "the media is encrypted with {}, not {CIPHER}",
                     media.cipher.kind
                 )));
             }
-            media
+            let url = media
                 .sources
                 .into_iter()
                 .next()
                 .map(|source| source.url)
-                .ok_or_else(|| LoadError::Changed("the media has no source".to_owned()))
+                .ok_or_else(|| LoadError::Changed("the media has no source".to_owned()))?;
+            Ok((url, quality))
         }
     }
 
