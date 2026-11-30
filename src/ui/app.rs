@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -127,6 +128,9 @@ pub struct App {
     queue_id: QueueId,
     prefetch: Option<Prefetch>,
     notice: Option<Notice>,
+    /// Tracks that failed to play this session, dimmed wherever they are
+    /// listed again.
+    unplayable: HashSet<u64>,
     /// Unplayable Tracks met since a Track last started playing.
     unplayable_in_a_row: usize,
     last_load: LoadId,
@@ -158,6 +162,7 @@ impl App {
             queue_id: QueueId(0),
             prefetch: None,
             notice: None,
+            unplayable: HashSet::new(),
             unplayable_in_a_row: 0,
             last_load: LoadId(0),
             completions: channel(),
@@ -273,7 +278,10 @@ impl App {
         while let Ok(completion) = self.completions.1.try_recv() {
             self.in_flight_requests -= 1;
             match completion {
-                Completion::Search(search, result) => self.search.receive(search, result),
+                Completion::Search(search, result) => {
+                    let result = result.map(|tracks| self.known_unplayable(tracks));
+                    self.search.receive(search, result);
+                }
                 Completion::SignIn(verdict) => self.sign_in_finished(verdict),
                 Completion::TrackLoaded(load, media) => self.track_loaded(load, media),
                 Completion::Mix {
@@ -389,6 +397,8 @@ impl App {
     /// Queue, saying so. With nothing to move on to, or after too many in a
     /// row, `track` stays on screen with the reason.
     fn skip(&mut self, track: Track, reason: String, now: Instant) {
+        self.unplayable.insert(track.id);
+        self.search.mark_unplayable(track.id);
         self.unplayable_in_a_row += 1;
         let stop = if self.unplayable_in_a_row >= MAX_SKIPS_IN_A_ROW {
             Some(format!(
@@ -558,6 +568,14 @@ impl App {
         if let Some(session) = session {
             self.account = Account::SignedIn(session);
         }
+    }
+
+    /// `tracks`, with those that failed to play this session marked so.
+    fn known_unplayable(&self, mut tracks: Vec<Track>) -> Vec<Track> {
+        for track in &mut tracks {
+            track.playable &= !self.unplayable.contains(&track.id);
+        }
+        tracks
     }
 
     /// Requests sent to Deezer whose response has not been applied yet.

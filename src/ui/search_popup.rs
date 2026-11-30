@@ -100,6 +100,7 @@ impl SearchPopup {
             (_, KeyCode::Enter) => {
                 if let Results::Loaded(tracks) = &self.results
                     && let Some(track) = tracks.get(self.selected)
+                    && track.playable
                 {
                     self.open = false;
                     return KeyOutcome::Play(track.clone());
@@ -176,6 +177,16 @@ impl SearchPopup {
             Ok(tracks) => Results::Loaded(tracks),
             Err(error) => Results::Failed(error.to_string()),
         };
+    }
+
+    /// Dims Track `track_id` in the results, now that it is known not to
+    /// play.
+    pub fn mark_unplayable(&mut self, track_id: u64) {
+        if let Results::Loaded(tracks) = &mut self.results {
+            for track in tracks.iter_mut().filter(|track| track.id == track_id) {
+                track.playable = false;
+            }
+        }
     }
 
     fn next_id(&self) -> SearchId {
@@ -261,6 +272,7 @@ impl SearchPopup {
 const CARD_HEIGHT: u16 = 2;
 
 /// Two lines: the name in bold, then the Artist, Album and duration dimmed.
+/// A Track known not to play is dimmed whole.
 fn track_card(track: &Track, selected: bool) -> [Line<'_>; 2] {
     let (margin, name_style) = if selected {
         (
@@ -269,6 +281,11 @@ fn track_card(track: &Track, selected: bool) -> [Line<'_>; 2] {
         )
     } else {
         (Span::raw(CARD_MARGIN), theme::bold())
+    };
+    let name_style = if track.playable {
+        name_style
+    } else {
+        theme::dimmed()
     };
     let details = format!(
         "{} · {} · {}",

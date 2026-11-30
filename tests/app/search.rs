@@ -5,7 +5,7 @@ use ratatui::style::{Color, Modifier};
 
 use crate::support::{Harness, Upstream};
 
-const TOKYO_NIGHT_COMMENT: Color = Color::Rgb(0x56, 0x5f, 0x89);
+pub(crate) const TOKYO_NIGHT_COMMENT: Color = Color::Rgb(0x56, 0x5f, 0x89);
 
 /// The title of the search popup's border.
 const POPUP_TITLE: &str = "\u{f002} Search";

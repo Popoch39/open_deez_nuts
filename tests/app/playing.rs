@@ -19,11 +19,11 @@ const MEDIA_FILE: &str = "/media/1/FAKE_PATH?FAKE_QUERY";
 /// The host of the recorded media URL.
 pub(crate) const RECORDED_CDN: &str = "https://cdnt-proxy.dzcdn.net";
 
-const SEARCH_TITLE: &str = "\u{f002} Search";
+pub(crate) const SEARCH_TITLE: &str = "\u{f002} Search";
 /// What the elapsed part of the progress bar is drawn with.
 const PROGRESS: char = '━';
 /// Long enough for any search pause to be over.
-const PAUSE: Duration = Duration::from_secs(1);
+pub(crate) const PAUSE: Duration = Duration::from_secs(1);
 
 /// Serves everything a search for "daft punk" and playing its first Track
 /// need, with `get_url` answered by `media_urls`.

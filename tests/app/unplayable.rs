@@ -9,7 +9,10 @@ use crate::mix::{
     AERODYNAMIC, AROUND_THE_WORLD, MIX_CALL, RATE_LIMIT_WINDOW, RECORDED_MIX, downloads_of,
     serve_media_of, starts_with_samples_of,
 };
-use crate::playing::{LIST_DATA_CALL, MEDIA_URL_CALL, play_first_result, serve_track};
+use crate::playing::{
+    LIST_DATA_CALL, MEDIA_URL_CALL, PAUSE, SEARCH_TITLE, TRACK_ID, play_first_result, serve_track,
+};
+use crate::search::{TOKYO_NIGHT_COMMENT, position_of};
 use crate::support::{Harness, Upstream, read_fixture};
 
 /// What the media service answers for a Track it will not serve.
@@ -187,4 +190,69 @@ fn a_track_that_plays_resets_the_count_of_unplayable_ones() {
     assert!(screen.contains("Playable Five"), "{screen}");
     assert!(footer(&harness).contains("Pause"), "{screen}");
     assert!(starts_with_samples_of(&harness.audio().samples(), &fifth));
+}
+
+/// The first result of `search_track.json` as the public API lists a Track
+/// it cannot serve: `readable` false. Derived from the recorded search.
+fn serve_unreadable_search(harness: &Harness) {
+    let search = String::from_utf8(read_fixture("public_api/search_track.json"))
+        .expect("UTF-8 fixture")
+        .replace(r#""readable": true"#, r#""readable": false"#);
+    harness.deezer().serve_body(
+        Upstream::PublicApi,
+        "GET",
+        "/search/track?q=daft+punk",
+        search.into_bytes(),
+    );
+}
+
+fn search_daft_punk(harness: &mut Harness) {
+    for character in "daft punk".chars() {
+        harness.press(KeyCode::Char(character));
+    }
+    harness.advance(PAUSE);
+}
+
+fn track_data_requests(harness: &Harness) -> usize {
+    harness
+        .deezer()
+        .requests(Upstream::PrivateApi)
+        .iter()
+        .filter(|request| request.target == LIST_DATA_CALL)
+        .count()
+}
+
+#[test]
+fn a_track_deezer_lists_as_unreadable_is_dimmed_and_cannot_be_started() {
+    let mut harness = Harness::launch();
+    serve_track(&harness);
+    serve_unreadable_search(&harness);
+
+    search_daft_punk(&mut harness);
+    let (x, y) = position_of(&harness, "One More Time");
+    assert_eq!(harness.cell(x, y).fg, TOKYO_NIGHT_COMMENT);
+
+    harness.press(KeyCode::Enter);
+
+    let screen = harness.screen();
+    assert!(screen.contains(SEARCH_TITLE), "{screen}");
+    assert_eq!(track_data_requests(&harness), 0);
+}
+
+#[test]
+fn a_track_that_failed_to_play_is_dimmed_in_later_results_and_cannot_be_started_again() {
+    let mut harness = Harness::launch();
+    serve_track(&harness);
+    serve_unplayable(&harness, TRACK_ID);
+    play_first_result(&mut harness);
+    assert!(harness.screen().contains("cannot be played"));
+    assert_eq!(track_data_requests(&harness), 1);
+
+    harness.press(KeyCode::Char('/'));
+    let (x, y) = position_of(&harness, "One More Time");
+    assert_eq!(harness.cell(x, y).fg, TOKYO_NIGHT_COMMENT);
+    harness.press(KeyCode::Enter);
+
+    assert!(harness.screen().contains(SEARCH_TITLE));
+    assert_eq!(track_data_requests(&harness), 1);
 }
