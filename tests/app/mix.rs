@@ -67,7 +67,7 @@ pub(crate) fn media_file_of(track_id: u64) -> String {
 
 /// The Track started from the search results, the recorded Mix it seeds,
 /// and the media of that Mix's first Track.
-fn serve_track_and_mix(harness: &Harness) -> SyntheticMedia {
+pub(crate) fn serve_track_and_mix(harness: &Harness) -> SyntheticMedia {
     serve_track(harness);
     harness
         .deezer()

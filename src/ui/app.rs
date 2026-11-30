@@ -1,8 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -17,10 +17,12 @@ use super::{footer, theme};
 use crate::arl_store::ArlStore;
 use crate::clock::Clock;
 use crate::deezer::{
-    self, Arl, ConfiguredKey, Deezer, KeyError, LoadError, Session, SignInError, Track,
+    self, Arl, ConfiguredKey, Deezer, KeyError, Listen, ListenContext, LoadError, LoadedTrack,
+    Quality, Session, SignInError, Track,
 };
-use crate::player::{PlayError, Player};
+use crate::player::{PlayError, Player, Volume};
 use crate::queue::Queue;
+use crate::volume_store::VolumeStore;
 
 /// Everything the application talks to outside itself. The binary wires the
 /// real ones; the test harness swaps in fixtures.
@@ -34,6 +36,7 @@ pub struct Services {
     pub arl_store: ArlStore,
     /// An ARL supplied for this launch only; used instead of the stored one.
     pub environment_arl: Option<Arl>,
+    pub volume_store: VolumeStore,
     /// Where the configuration file is, to point the Listener at it.
     pub config_path: PathBuf,
 }
@@ -43,7 +46,8 @@ pub struct Services {
 enum Completion {
     Search(SearchId, Result<Vec<Track>, deezer::Error>),
     SignIn(Result<Session, SignInError>),
-    TrackLoaded(LoadId, Result<Vec<u8>, LoadError>),
+    TrackLoaded(LoadId, Result<LoadedTrack, LoadError>),
+    ListenReported,
     Mix {
         queue: QueueId,
         seed: Track,
@@ -69,11 +73,20 @@ struct QueueId(u64);
 /// The Track last started, from its start until it ends.
 struct Current {
     track: Track,
+    context: ListenContext,
+    /// Once the Track has started playing.
+    listening: Option<Listening>,
     status: Status,
     /// When a Mix seeded by this Track may be asked for, if the Queue wants
     /// one; `None` once it has been. Asked once per Track, so that a Mix
     /// that brings nothing new is not asked for again and again.
     mix_due: Option<Instant>,
+}
+
+/// What the Listen of a Track that started playing needs from its start.
+struct Listening {
+    since: SystemTime,
+    quality: Quality,
 }
 
 /// The next Track, loaded while the current one plays so that it starts
@@ -88,7 +101,7 @@ enum Prefetched {
         load: LoadId,
         send_at: Option<Instant>,
     },
-    Loaded(Result<Vec<u8>, LoadError>),
+    Loaded(Result<LoadedTrack, LoadError>),
 }
 
 enum Status {
@@ -99,6 +112,14 @@ enum Status {
     },
     Playing,
     Failed(String),
+}
+
+/// How far one key press moves within the Track.
+const SEEK_STEP: Duration = Duration::from_secs(5);
+
+enum Direction {
+    Backward,
+    Forward,
 }
 
 /// A short message about something the player did on its own, shown until
@@ -126,6 +147,8 @@ pub struct App {
     current: Option<Current>,
     queue: Option<Queue>,
     queue_id: QueueId,
+    /// Where the Listener started the Queue from, for its Listens.
+    queue_context: Option<ListenContext>,
     prefetch: Option<Prefetch>,
     notice: Option<Notice>,
     /// Tracks that failed to play this session, dimmed wherever they are
@@ -134,8 +157,15 @@ pub struct App {
     /// Unplayable Tracks met since a Track last started playing.
     unplayable_in_a_row: usize,
     last_load: LoadId,
+    /// Listens waiting to be sent, oldest first.
+    pending_listens: VecDeque<Listen>,
+    /// Until when the rate limit holds pending Listens back.
+    listens_postponed_until: Option<Instant>,
+    listens_in_flight: usize,
     completions: (Sender<Completion>, Receiver<Completion>),
     in_flight_requests: usize,
+    /// Why the volume could not be read or saved, for the Listener.
+    volume_problem: Option<String>,
     quit: bool,
 }
 
@@ -153,6 +183,20 @@ impl App {
                 )),
             },
         };
+        let mut volume_problem = None;
+        match services.volume_store.load() {
+            Ok(Some(volume)) => services
+                .player
+                .set_volume(volume, now)
+                .expect("nothing is playing yet, so there is nothing to fail"),
+            Ok(None) => {}
+            Err(error) => {
+                volume_problem = Some(format!(
+                    "could not read {}: {error}",
+                    services.volume_store.path().display()
+                ));
+            }
+        }
         Self {
             services,
             account: Account::SignedOut(sign_in),
@@ -160,13 +204,18 @@ impl App {
             current: None,
             queue: None,
             queue_id: QueueId(0),
+            queue_context: None,
             prefetch: None,
             notice: None,
             unplayable: HashSet::new(),
             unplayable_in_a_row: 0,
             last_load: LoadId(0),
+            pending_listens: VecDeque::new(),
+            listens_postponed_until: None,
+            listens_in_flight: 0,
             completions: channel(),
             in_flight_requests: 0,
+            volume_problem,
             quit: false,
         }
     }
@@ -202,18 +251,28 @@ impl App {
             match self.search.handle_key(key, now) {
                 KeyOutcome::Handled => return,
                 KeyOutcome::Play(track) => {
-                    self.start_alone(track, now);
+                    let context = ListenContext::Search {
+                        query: self.search.searched().to_owned(),
+                    };
+                    self.start_alone(track, context, now);
                     return;
                 }
                 KeyOutcome::Ignored => {}
             }
         }
-        if key.modifiers.is_empty() {
+        // Shift is reported with the characters it types, such as `+`.
+        if key.modifiers.difference(KeyModifiers::SHIFT).is_empty() {
             match key.code {
                 KeyCode::Char('q') => self.quit(),
                 KeyCode::Char('/') => self.search.open(),
                 KeyCode::Char(' ') => self.services.player.toggle_pause(now),
                 KeyCode::Char('n') => self.play_next(now),
+                KeyCode::Left | KeyCode::Char('h') => self.seek(Direction::Backward, now),
+                KeyCode::Right | KeyCode::Char('l') => self.seek(Direction::Forward, now),
+                KeyCode::Char('+') => {
+                    self.set_volume(self.services.player.volume().louder(), now);
+                }
+                KeyCode::Char('-') => self.set_volume(self.services.player.volume().quieter(), now),
                 _ => {}
             }
         }
@@ -221,11 +280,12 @@ impl App {
 
     /// Plays `track` on its own, in place of whatever was playing and
     /// queued.
-    fn start_alone(&mut self, track: Track, now: Instant) {
+    fn start_alone(&mut self, track: Track, context: ListenContext, now: Instant) {
         self.queue = Some(Queue::single(track.clone()));
         self.queue_id = QueueId(self.queue_id.0 + 1);
+        self.queue_context = Some(context.clone());
         self.prefetch = None;
-        self.start(track, now);
+        self.start(track, context, now);
     }
 
     /// Moves on to the next Track of the Queue, if it has one, using its
@@ -234,31 +294,74 @@ impl App {
         let Some(track) = self.queue.as_mut().and_then(Queue::advance) else {
             return;
         };
+        let Some(context) = self.queue_context.clone() else {
+            return;
+        };
         match self.prefetch.take() {
             Some(prefetch) if prefetch.track.id == track.id => {
-                self.services.player.stop();
-                let status = match prefetch.media {
-                    Prefetched::Loading { load, send_at } => Status::Loading { load, send_at },
-                    Prefetched::Loaded(media) => match self.play(media, now) {
-                        Ok(status) => status,
-                        Err(reason) => return self.skip(track, reason, now),
+                self.services.player.stop(now);
+                self.listen_ended(Some(track.id));
+                let (status, listening) = match prefetch.media {
+                    Prefetched::Loading { load, send_at } => {
+                        (Status::Loading { load, send_at }, None)
+                    }
+                    Prefetched::Loaded(loaded) => match self.play(loaded, now) {
+                        Ok(played) => played,
+                        Err(reason) => return self.skip(track, context, reason, now),
                     },
                 };
                 self.current = Some(Current {
                     track,
+                    context,
+                    listening,
                     status,
                     mix_due: Some(now),
                 });
             }
-            _ => self.start(track, now),
+            _ => self.start(track, context, now),
+        }
+    }
+
+    fn seek(&mut self, direction: Direction, now: Instant) {
+        let Some(progress) = self.services.player.progress(now) else {
+            return;
+        };
+        let target = match direction {
+            Direction::Backward => progress.elapsed.saturating_sub(SEEK_STEP),
+            Direction::Forward => progress.elapsed + SEEK_STEP,
+        };
+        let result = self.services.player.seek(target, now);
+        self.playback_failed(result);
+    }
+
+    fn set_volume(&mut self, volume: Volume, now: Instant) {
+        let result = self.services.player.set_volume(volume, now);
+        self.playback_failed(result);
+        self.volume_problem = self.services.volume_store.save(volume).err().map(|error| {
+            format!(
+                "not remembered in {}: {error}",
+                self.services.volume_store.path().display()
+            )
+        });
+    }
+
+    /// Shows why playback stopped, if it did.
+    fn playback_failed(&mut self, result: Result<(), PlayError>) {
+        if let Err(error) = result
+            && let Some(current) = &mut self.current
+        {
+            current.status = Status::Failed(play_failure(&error));
         }
     }
 
     /// Stops what was playing and loads `track` in its place.
-    fn start(&mut self, track: Track, now: Instant) {
-        self.services.player.stop();
+    fn start(&mut self, track: Track, context: ListenContext, now: Instant) {
+        self.services.player.stop(now);
+        self.listen_ended(Some(track.id));
         self.current = Some(Current {
             track,
+            context,
+            listening: None,
             status: Status::Loading {
                 load: self.new_load(),
                 send_at: Some(now),
@@ -283,7 +386,8 @@ impl App {
                     self.search.receive(search, result);
                 }
                 Completion::SignIn(verdict) => self.sign_in_finished(verdict),
-                Completion::TrackLoaded(load, media) => self.track_loaded(load, media),
+                Completion::TrackLoaded(load, loaded) => self.track_loaded(load, loaded),
+                Completion::ListenReported => self.listens_in_flight -= 1,
                 Completion::Mix {
                     queue,
                     seed,
@@ -297,6 +401,7 @@ impl App {
         self.follow_playback(now);
         self.start_due_mix(now);
         self.start_due_prefetch(now);
+        self.start_due_listens(now);
         if let Some(query) = self.search.due_search(now) {
             match self.services.deezer.search_tracks(query) {
                 Ok(request) => {
@@ -349,11 +454,11 @@ impl App {
         }
     }
 
-    fn track_loaded(&mut self, load: LoadId, media: Result<Vec<u8>, LoadError>) {
+    fn track_loaded(&mut self, load: LoadId, loaded: Result<LoadedTrack, LoadError>) {
         if let Some(prefetch) = &mut self.prefetch
             && matches!(prefetch.media, Prefetched::Loading { load: loading, .. } if loading == load)
         {
-            prefetch.media = Prefetched::Loaded(media);
+            prefetch.media = Prefetched::Loaded(loaded);
             return;
         }
         let is_current = self.current.as_ref().is_some_and(|current| {
@@ -363,40 +468,55 @@ impl App {
             return;
         }
         let now = self.services.clock.now();
-        match self.play(media, now) {
-            Ok(status) => {
+        match self.play(loaded, now) {
+            Ok((status, listening)) => {
                 if let Some(current) = &mut self.current {
                     current.status = status;
+                    current.listening = listening;
                 }
             }
             Err(reason) => {
                 if let Some(current) = self.current.take() {
-                    self.skip(current.track, reason, now);
+                    self.skip(current.track, current.context, reason, now);
                 }
             }
         }
     }
 
-    /// Hands `media` to the Player. Fails with Deezer's reason when the
+    /// Hands the media to the player, and says how the Track's Listen
+    /// starts if it started playing. Fails with Deezer's reason when the
     /// Track cannot be played at all, so that it can be skipped.
-    fn play(&mut self, media: Result<Vec<u8>, LoadError>, now: Instant) -> Result<Status, String> {
-        Ok(match media {
-            Ok(media) => match self.services.player.play(media, now) {
+    fn play(
+        &mut self,
+        loaded: Result<LoadedTrack, LoadError>,
+        now: Instant,
+    ) -> Result<(Status, Option<Listening>), String> {
+        Ok(match loaded {
+            Ok(LoadedTrack { media, quality }) => match self.services.player.play(media, now) {
                 Ok(()) => {
                     self.unplayable_in_a_row = 0;
-                    Status::Playing
+                    (
+                        Status::Playing,
+                        Some(Listening {
+                            since: self.services.clock.system_time(),
+                            quality,
+                        }),
+                    )
                 }
-                Err(error) => Status::Failed(play_failure(&error)),
+                Err(error) => (Status::Failed(play_failure(&error)), None),
             },
             Err(LoadError::Unavailable(reason)) => return Err(reason),
-            Err(error) => Status::Failed(load_failure(error, &self.services.config_path)),
+            Err(error) => (
+                Status::Failed(load_failure(error, &self.services.config_path)),
+                None,
+            ),
         })
     }
 
     /// Moves past `track`, which cannot be played, to the next Track of the
     /// Queue, saying so. With nothing to move on to, or after too many in a
     /// row, `track` stays on screen with the reason.
-    fn skip(&mut self, track: Track, reason: String, now: Instant) {
+    fn skip(&mut self, track: Track, context: ListenContext, reason: String, now: Instant) {
         self.unplayable.insert(track.id);
         self.search.mark_unplayable(track.id);
         self.unplayable_in_a_row += 1;
@@ -417,6 +537,8 @@ impl App {
             self.unplayable_in_a_row = 0;
             self.current = Some(Current {
                 track,
+                context,
+                listening: None,
                 status: Status::Failed(message),
                 mix_due: None,
             });
@@ -536,13 +658,92 @@ impl App {
         {
             if let Err(error) = self.services.player.update(now) {
                 current.status = Status::Failed(play_failure(&error));
+                self.listen_ended(None);
             } else if self.services.player.progress(now).is_none() {
+                let next = self
+                    .queue
+                    .as_ref()
+                    .and_then(Queue::next)
+                    .map(|next| next.id);
+                self.listen_ended(next);
                 self.current = None;
             }
         }
         if self.current.is_none() {
             self.play_next(now);
         }
+    }
+
+    /// Queues the Listen of the current Track if it has stopped playing,
+    /// as the web player reports a Listen when its Track is over for it,
+    /// naming the Track that takes over if one does.
+    fn listen_ended(&mut self, next_track_id: Option<u64>) {
+        let Some(heard) = self.services.player.take_heard() else {
+            return;
+        };
+        let Some(Current {
+            track,
+            context,
+            listening: Some(Listening { since, quality }),
+            ..
+        }) = &self.current
+        else {
+            return;
+        };
+        self.pending_listens.push_back(Listen {
+            track_id: track.id,
+            quality: *quality,
+            context: context.clone(),
+            started: *since,
+            heard: heard.duration,
+            pauses: heard.pauses,
+            seeks: heard.seeks,
+            next_track_id,
+        });
+    }
+
+    /// Sends the pending Listens the rate limit allows; the others wait for
+    /// their turn, since every Listen must reach Deezer (ADR 0002).
+    fn start_due_listens(&mut self, now: Instant) {
+        let Account::SignedIn(session) = &self.account else {
+            return;
+        };
+        if self
+            .listens_postponed_until
+            .is_some_and(|until| now < until)
+        {
+            return;
+        }
+        self.listens_postponed_until = None;
+        let mut requests = Vec::new();
+        while let Some(listen) = self.pending_listens.front() {
+            match self.services.deezer.report_listen(session, listen) {
+                Ok(request) => {
+                    self.pending_listens.pop_front();
+                    requests.push(request);
+                }
+                Err(limited) => {
+                    self.listens_postponed_until = Some(now + limited.retry_after);
+                    break;
+                }
+            }
+        }
+        for request in requests {
+            self.listens_in_flight += 1;
+            self.spawn(async move {
+                // A failed report must not interrupt the music, and is not
+                // retried: Deezer may have counted it even if its answer was
+                // lost, and a Listen counted twice is as wrong as one missed.
+                let _ = request.await;
+                Completion::ListenReported
+            });
+        }
+    }
+
+    /// Whether Listens are still on their way to Deezer, so that closing
+    /// the player can wait for them.
+    pub fn is_reporting_listens(&self) -> bool {
+        !self.pending_listens.is_empty() || self.listens_in_flight > 0
     }
 
     fn sign_in_finished(&mut self, verdict: Result<Session, SignInError>) {
@@ -594,7 +795,9 @@ impl App {
     }
 
     fn quit(&mut self) {
-        self.services.player.stop();
+        let now = self.services.clock.now();
+        self.services.player.stop(now);
+        self.listen_ended(None);
         self.quit = true;
     }
 
@@ -633,7 +836,14 @@ impl App {
             })
         });
         let next = self.queue.as_ref().and_then(Queue::next);
-        playback_screen::render(frame, main, now_playing.as_ref(), next);
+        playback_screen::render(
+            frame,
+            main,
+            now_playing.as_ref(),
+            next,
+            self.services.player.volume(),
+            self.volume_problem.as_deref(),
+        );
         if let Some(notice) = self.notice.as_ref().filter(|notice| now < notice.until) {
             playback_screen::render_notice(frame, main, &notice.text);
         }
