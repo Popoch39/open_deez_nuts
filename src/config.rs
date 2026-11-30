@@ -7,12 +7,18 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::deezer::Quality;
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     /// The stream key, for when it cannot be retrieved from Deezer's web
     /// player. Used only if it matches the expected fingerprint.
     pub decryption_key: Option<String>,
+    /// The best quality to play Tracks in: `flac` (the default), `mp3_320`
+    /// or `mp3_128`.
+    #[serde(default)]
+    pub max_quality: Quality,
 }
 
 pub struct ConfigFile {

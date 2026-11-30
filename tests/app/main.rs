@@ -7,6 +7,7 @@ mod support;
 mod harness;
 mod playback_screen;
 mod playing;
+mod quality;
 mod quitting;
 mod search;
 mod seek_and_volume;

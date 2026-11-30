@@ -62,7 +62,7 @@ fn play() -> io::Result<()> {
     );
     let app = App::new(Services {
         clock: clock.clone(),
-        deezer: Deezer::new(endpoints, clock, stream_keys),
+        deezer: Deezer::new(endpoints, clock, stream_keys).with_max_quality(config.max_quality),
         player: Player::new(Box::new(SoundCard::new())),
         runtime: runtime.handle().clone(),
         arl_store: ArlStore::default_location()?,
