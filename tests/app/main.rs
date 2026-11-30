@@ -9,6 +9,7 @@ mod listens;
 mod mix;
 mod playback_screen;
 mod playing;
+mod previous;
 mod quality;
 mod quitting;
 mod search;
