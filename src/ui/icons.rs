@@ -7,5 +7,6 @@ pub const SEARCH: &str = "\u{f002}";
 pub const KEY: &str = "\u{f084}";
 pub const PLAY: &str = "\u{f04b}";
 pub const PAUSE: &str = "\u{f04c}";
+pub const NEXT: &str = "\u{f051}";
 pub const LOADING: &str = "\u{f254}";
 pub const WARNING: &str = "\u{f071}";

@@ -8,4 +8,5 @@ pub mod clock;
 pub mod config;
 pub mod deezer;
 pub mod player;
+pub mod queue;
 pub mod ui;
