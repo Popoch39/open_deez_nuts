@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -100,6 +100,20 @@ enum Status {
     Failed(String),
 }
 
+/// A short message about something the player did on its own, shown until
+/// `until`.
+struct Notice {
+    text: String,
+    until: Instant,
+}
+
+/// How long a notice stays on screen.
+const NOTICE_DURATION: Duration = Duration::from_secs(5);
+
+/// Unplayable Tracks skipped in a row before playback stops, so that a
+/// Queue of nothing but unplayable Tracks is not skipped through forever.
+const MAX_SKIPS_IN_A_ROW: usize = 3;
+
 /// Below this, the playback screen cannot be laid out without overlapping.
 const MIN_WIDTH: u16 = 60;
 const MIN_HEIGHT: u16 = 16;
@@ -112,6 +126,9 @@ pub struct App {
     queue: Option<Queue>,
     queue_id: QueueId,
     prefetch: Option<Prefetch>,
+    notice: Option<Notice>,
+    /// Unplayable Tracks met since a Track last started playing.
+    unplayable_in_a_row: usize,
     last_load: LoadId,
     completions: (Sender<Completion>, Receiver<Completion>),
     in_flight_requests: usize,
@@ -140,6 +157,8 @@ impl App {
             queue: None,
             queue_id: QueueId(0),
             prefetch: None,
+            notice: None,
+            unplayable_in_a_row: 0,
             last_load: LoadId(0),
             completions: channel(),
             in_flight_requests: 0,
@@ -215,7 +234,10 @@ impl App {
                 self.services.player.stop();
                 let status = match prefetch.media {
                     Prefetched::Loading { load, send_at } => Status::Loading { load, send_at },
-                    Prefetched::Loaded(media) => self.play(media, now),
+                    Prefetched::Loaded(media) => match self.play(media, now) {
+                        Ok(status) => status,
+                        Err(reason) => return self.skip(track, reason, now),
+                    },
                 };
                 self.current = Some(Current {
                     track,
@@ -333,20 +355,72 @@ impl App {
             return;
         }
         let now = self.services.clock.now();
-        let status = self.play(media, now);
-        if let Some(current) = &mut self.current {
-            current.status = status;
+        match self.play(media, now) {
+            Ok(status) => {
+                if let Some(current) = &mut self.current {
+                    current.status = status;
+                }
+            }
+            Err(reason) => {
+                if let Some(current) = self.current.take() {
+                    self.skip(current.track, reason, now);
+                }
+            }
         }
     }
 
-    fn play(&mut self, media: Result<Vec<u8>, LoadError>, now: Instant) -> Status {
-        match media {
+    /// Hands `media` to the Player. Fails with Deezer's reason when the
+    /// Track cannot be played at all, so that it can be skipped.
+    fn play(&mut self, media: Result<Vec<u8>, LoadError>, now: Instant) -> Result<Status, String> {
+        Ok(match media {
             Ok(media) => match self.services.player.play(media, now) {
-                Ok(()) => Status::Playing,
+                Ok(()) => {
+                    self.unplayable_in_a_row = 0;
+                    Status::Playing
+                }
                 Err(error) => Status::Failed(play_failure(&error)),
             },
+            Err(LoadError::Unavailable(reason)) => return Err(reason),
             Err(error) => Status::Failed(load_failure(error, &self.services.config_path)),
+        })
+    }
+
+    /// Moves past `track`, which cannot be played, to the next Track of the
+    /// Queue, saying so. With nothing to move on to, or after too many in a
+    /// row, `track` stays on screen with the reason.
+    fn skip(&mut self, track: Track, reason: String, now: Instant) {
+        self.unplayable_in_a_row += 1;
+        let stop = if self.unplayable_in_a_row >= MAX_SKIPS_IN_A_ROW {
+            Some(format!(
+                "{} Tracks in a row could not be played, so playback stopped. This one: {reason}",
+                self.unplayable_in_a_row
+            ))
+        } else if self.queue.as_ref().and_then(Queue::next).is_none() {
+            Some(load_failure(
+                LoadError::Unavailable(reason),
+                &self.services.config_path,
+            ))
+        } else {
+            None
+        };
+        if let Some(message) = stop {
+            self.unplayable_in_a_row = 0;
+            self.current = Some(Current {
+                track,
+                status: Status::Failed(message),
+                mix_due: None,
+            });
+            return;
         }
+        self.notice = Some(Notice {
+            text: format!(
+                "Skipped “{}” · {}: it cannot be played",
+                track.title, track.artist
+            ),
+            until: now + NOTICE_DURATION,
+        });
+        self.current = None;
+        self.play_next(now);
     }
 
     /// Asks for a Mix seeded by the Track playing, once the Queue wants one.
@@ -542,6 +616,9 @@ impl App {
         });
         let next = self.queue.as_ref().and_then(Queue::next);
         playback_screen::render(frame, main, now_playing.as_ref(), next);
+        if let Some(notice) = self.notice.as_ref().filter(|notice| now < notice.until) {
+            playback_screen::render_notice(frame, main, &notice.text);
+        }
         let key_hints = if self.search.is_open() {
             self.search.render(frame, main);
             self.search.key_hints()

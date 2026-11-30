@@ -44,7 +44,7 @@ fn launch_with_search_fixtures() -> Harness {
 }
 
 /// The row and column where `text` first appears on screen.
-fn position_of(harness: &Harness, text: &str) -> (u16, u16) {
+pub(crate) fn position_of(harness: &Harness, text: &str) -> (u16, u16) {
     harness
         .screen()
         .lines()

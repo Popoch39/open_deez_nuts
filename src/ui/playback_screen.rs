@@ -108,6 +108,19 @@ pub fn render(
     }
 }
 
+/// `text` on the bottom border, for a notice about something the player
+/// did on its own.
+pub fn render_notice(frame: &mut Frame, area: Rect, text: &str) {
+    let Some(row) = area.bottom().checked_sub(1) else {
+        return;
+    };
+    let line = Rect::new(area.x + 2, row, area.width.saturating_sub(4), 1).intersection(area);
+    frame.render_widget(
+        Span::styled(format!(" {} {text} ", icons::WARNING), theme::base()),
+        line,
+    );
+}
+
 fn render_empty_state(frame: &mut Frame, area: Rect) {
     let [middle] = Layout::vertical([Constraint::Length(3)])
         .flex(Flex::Center)

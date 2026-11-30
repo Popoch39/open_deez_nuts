@@ -13,4 +13,5 @@ mod quitting;
 mod search;
 mod sign_in;
 mod sign_out;
+mod unplayable;
 mod visualizer;
