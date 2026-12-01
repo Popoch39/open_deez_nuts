@@ -51,7 +51,7 @@ pub(crate) fn assert_no_borders(harness: &Harness) {
 }
 
 /// WCAG relative luminance, enough to tell which of two colours is darker.
-fn luminance(color: Color) -> f32 {
+pub(crate) fn luminance(color: Color) -> f32 {
     let Color::Rgb(red, green, blue) = color else {
         panic!("{color:?} is not a true colour");
     };
