@@ -1,11 +1,9 @@
 use std::time::Duration;
 
 use ratatui::crossterm::event::KeyCode;
-use ratatui::style::Color;
 
 use crate::support::Harness;
-
-const TOKYO_NIGHT_BACKGROUND: Color = Color::Rgb(0x1a, 0x1b, 0x26);
+use crate::visual_language::assert_no_borders;
 
 #[test]
 fn closing_the_search_at_launch_shows_the_empty_playback_screen_and_its_footer() {
@@ -17,15 +15,6 @@ fn closing_the_search_at_launch_shows_the_empty_playback_screen_and_its_footer()
     assert!(screen.contains("Now Playing"), "{screen}");
     assert!(screen.contains("Nothing is playing"), "{screen}");
     assert!(screen.contains("q Quit"), "{screen}");
-}
-
-#[test]
-fn the_playback_screen_has_a_rounded_border_on_the_tokyo_night_background() {
-    let harness = Harness::launch();
-
-    assert_eq!(harness.cell(0, 0).symbol(), "╭");
-    assert_eq!(harness.cell(0, 0).bg, TOKYO_NIGHT_BACKGROUND);
-    assert_eq!(harness.cell(50, 15).bg, TOKYO_NIGHT_BACKGROUND);
 }
 
 #[test]
@@ -47,8 +36,9 @@ fn the_layout_follows_the_terminal_when_it_is_resized() {
     harness.resize(120, 40);
     let screen = harness.screen();
     assert!(screen.contains("Now Playing"), "{screen}");
-    assert_eq!(harness.cell(119, 0).symbol(), "╮");
-    assert_eq!(harness.cell(0, 38).symbol(), "╰");
+    let volume_row = screen.lines().nth(38).unwrap_or_default();
+    assert!(volume_row.trim_end().ends_with('%'), "{screen}");
+    assert_no_borders(&harness);
 }
 
 #[test]

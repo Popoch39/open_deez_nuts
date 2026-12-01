@@ -149,25 +149,30 @@ fn image_targets(harness: &Harness) -> Vec<String> {
 }
 
 /// Whether the placeholder shows inside the search popup, rather than on
-/// the playback screen under it.
+/// the playback screen under it: within the run of cells that carry the
+/// popup's tint on its title row.
 fn shows_placeholder(harness: &Harness) -> bool {
     let screen = harness.screen();
-    let lines: Vec<Vec<char>> = screen.lines().map(|line| line.chars().collect()).collect();
-    let Some((top, title)) = lines
-        .iter()
-        .enumerate()
-        .find(|(_, line)| String::from_iter(line.iter()).contains(" Search "))
-    else {
+    let Some((top, title)) = screen.lines().enumerate().find_map(|(row, line)| {
+        line.find(" Search ")
+            .map(|byte| (row, line[..byte].chars().count()))
+    }) else {
         return false;
     };
-    let left = title.iter().position(|&character| character == '╭');
-    let right = title.iter().rposition(|&character| character == '╮');
-    let (Some(left), Some(right)) = (left, right) else {
-        return false;
-    };
-    lines[top + 1..].iter().any(|line| {
-        String::from_iter(line.get(left..right).unwrap_or_default()).contains(PLACEHOLDER)
-    })
+    let (width, height) = harness.size();
+    let (top, title) = (top as u16, title as u16);
+    let panel = harness.cell(title, top).bg;
+    let in_popup = |x: u16| harness.cell(x, top).bg == panel;
+    let left = (0..=title)
+        .rev()
+        .take_while(|&x| in_popup(x))
+        .last()
+        .unwrap_or(title);
+    let right = (title..width)
+        .take_while(|&x| in_popup(x))
+        .last()
+        .unwrap_or(title);
+    (top + 1..height).any(|y| (left..=right).any(|x| harness.cell(x, y).symbol() == PLACEHOLDER))
 }
 
 #[test]

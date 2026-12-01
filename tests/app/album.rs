@@ -8,6 +8,7 @@ use ratatui::style::{Color, Modifier};
 use crate::listens::{accept_listens, listens};
 use crate::mix::{MIX_CALL, RECORDED_MIX, next_line, serve_media_of, starts_with_samples_of};
 use crate::support::{Harness, Upstream};
+use crate::visual_language::assert_footer_keys_are_badges;
 
 const SEARCH_TITLE: &str = "\u{f002} Search";
 const ALBUM_CALL: &str = "/album/302127";
@@ -287,6 +288,7 @@ fn escape_goes_back_from_the_album_to_the_results_then_closes_the_popup() {
     open_discovery(&mut harness);
     let in_the_album = footer(&harness);
     assert!(in_the_album.contains("Esc Back"), "{in_the_album}");
+    assert_footer_keys_are_badges(&harness);
 
     harness.press(KeyCode::Esc);
 

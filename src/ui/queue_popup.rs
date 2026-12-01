@@ -6,8 +6,9 @@ use std::cell::Cell;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
+use ratatui::style::Color;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 
 use super::search_popup::{CARD_HEIGHT, CARD_MARGIN, track_card};
 use super::{icons, theme};
@@ -60,24 +61,22 @@ impl QueuePopup {
     }
 
     /// `upcoming`: the Tracks of the Queue, in the order they will play.
-    pub fn render(&self, frame: &mut Frame, area: Rect, upcoming: &[&Track]) {
+    /// `accent`: what the panel is tinted from.
+    pub fn render(&self, frame: &mut Frame, area: Rect, upcoming: &[&Track], accent: Color) {
         let [popup] = Layout::horizontal([Constraint::Percentage(70)])
             .flex(Flex::Center)
             .areas(area);
         let [popup] = Layout::vertical([Constraint::Percentage(80)])
             .flex(Flex::Center)
             .areas(popup);
-        frame.render_widget(Clear, popup);
-        let block = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(theme::border())
-            .style(theme::base())
-            .title(Span::styled(
+        let inner = theme::render_panel(frame, popup, accent);
+        frame.render_widget(
+            Span::styled(
                 format!(" {} Queue ", icons::QUEUE),
                 theme::title(theme::DEFAULT_ACCENT),
-            ));
-        let inner = block.inner(popup);
-        frame.render_widget(block, popup);
+            ),
+            popup,
+        );
 
         if upcoming.is_empty() {
             let empty = Line::styled(format!("{CARD_MARGIN}Nothing is queued"), theme::dimmed());

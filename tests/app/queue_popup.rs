@@ -36,10 +36,14 @@ fn listed(harness: &Harness) -> Vec<String> {
         "Digital Love",
         "Something About Us",
     ];
+    // The popup ends where its tint does.
+    let panel = harness.cell(column as u16, title_row as u16).bg;
     screen
         .lines()
+        .enumerate()
         .skip(title_row + 1)
-        .take_while(|line| !line.chars().skip(column).take(1).any(|c| c == '─'))
+        .take_while(|&(row, _)| harness.cell(column as u16, row as u16).bg == panel)
+        .map(|(_, line)| line)
         .filter_map(|line| names.iter().find(|name| line.contains(*name)))
         .map(|name| (*name).to_owned())
         .collect()
@@ -67,10 +71,10 @@ fn serve_long_mix(harness: &Harness, count: u64) {
 
 /// Where `text` first appears on screen, as (row, column).
 fn position_of(screen: &str, text: &str) -> Option<(usize, usize)> {
-    screen
-        .lines()
-        .enumerate()
-        .find_map(|(row, line)| line.find(text).map(|column| (row, column)))
+    screen.lines().enumerate().find_map(|(row, line)| {
+        line.find(text)
+            .map(|byte| (row, line[..byte].chars().count()))
+    })
 }
 
 #[test]

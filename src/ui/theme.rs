@@ -1,7 +1,13 @@
-//! Tokyo Night, in true colour.
+//! Tokyo Night, in true colour, and the tints derived from the accent.
 
+use ratatui::Frame;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::widgets::{Block, Clear};
 
+/// The dark tone tints are blended from: the player draws on the
+/// terminal's own background, which it cannot read.
 pub const BACKGROUND: Color = Color::Rgb(0x1a, 0x1b, 0x26);
 pub const FOREGROUND: Color = Color::Rgb(0xc0, 0xca, 0xf5);
 pub const COMMENT: Color = Color::Rgb(0x56, 0x5f, 0x89);
@@ -10,8 +16,9 @@ pub const RED: Color = Color::Rgb(0xf7, 0x76, 0x8e);
 /// The accent when nothing is playing, before any Cover can tint it.
 pub const DEFAULT_ACCENT: Color = Color::Rgb(0x7a, 0xa2, 0xf7);
 
+/// No background, so that the terminal's own shows through.
 pub fn base() -> Style {
-    Style::new().fg(FOREGROUND).bg(BACKGROUND)
+    Style::new().fg(FOREGROUND)
 }
 
 pub fn dimmed() -> Style {
@@ -28,4 +35,63 @@ pub fn border() -> Style {
 
 pub fn title(accent: Color) -> Style {
     Style::new().fg(accent).add_modifier(Modifier::BOLD)
+}
+
+/// What a popup or a panel is painted with, set apart from what lies
+/// around it by its tint rather than by a frame.
+pub fn panel(accent: Color) -> Color {
+    blend(BACKGROUND, accent, 0.08)
+}
+
+/// Behind the selected entry of a list: a few shades off the panel.
+pub fn selection(accent: Color) -> Color {
+    blend(BACKGROUND, accent, 0.22)
+}
+
+/// Behind a key in the footer.
+pub fn badge(accent: Color) -> Color {
+    blend(BACKGROUND, accent, 0.32)
+}
+
+/// What the screen behind a popup is painted with: darker than the panel,
+/// so that the popup comes forward.
+pub fn overlay(accent: Color) -> Color {
+    blend(blend(BACKGROUND, Color::Rgb(0, 0, 0), 0.4), accent, 0.03)
+}
+
+/// Dims what is already drawn in `area`, for a popup about to be drawn
+/// over it.
+pub fn dim(buffer: &mut Buffer, area: Rect, accent: Color) {
+    let overlay = overlay(accent);
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let Some(cell) = buffer.cell_mut((x, y)) else {
+                continue;
+            };
+            // Text drawn in the terminal's own colour cannot be blended.
+            let fg = match cell.fg {
+                Color::Rgb(..) => blend(cell.fg, overlay, 0.6),
+                _ => blend(FOREGROUND, overlay, 0.6),
+            };
+            cell.set_fg(fg).set_bg(overlay);
+        }
+    }
+}
+
+/// Clears `area` and paints it with the panel tint; what is left inside
+/// once a row and a column are kept clear on each side, for its content.
+pub fn render_panel(frame: &mut Frame, area: Rect, accent: Color) -> Rect {
+    frame.render_widget(Clear, area);
+    frame.render_widget(Block::new().style(Style::new().bg(panel(accent))), area);
+    area.inner(Margin::new(1, 1))
+}
+
+/// `from` moved towards `to` by `amount`, from 0 to 1; `from` itself when
+/// either is not a true colour.
+fn blend(from: Color, to: Color, amount: f32) -> Color {
+    let (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) = (from, to) else {
+        return from;
+    };
+    let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * amount).round() as u8;
+    Color::Rgb(mix(r1, r2), mix(g1, g2), mix(b1, b2))
 }

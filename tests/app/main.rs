@@ -27,4 +27,5 @@ mod sign_in;
 mod sign_out;
 mod streaming;
 mod unplayable;
+mod visual_language;
 mod visualizer;
