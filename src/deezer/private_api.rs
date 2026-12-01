@@ -11,8 +11,8 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Arl, CoverId, Error, Listen, ListenContext, LoadError, MixPayload, ReportError, Session,
-    SignInError, Track, TrackId,
+    Arl, CoverId, Error, FavoriteIds, Listen, ListenContext, LoadError, MixPayload, Playlist,
+    PlaylistId, ReportError, Session, SignInError, Track, TrackId,
 };
 
 pub struct PrivateApi {
@@ -51,12 +51,14 @@ impl PrivateApi {
         }
     }
 
-    /// The track token the media service wants for Track `track_id`.
+    /// The Track whose media plays for Track `track_id`, itself or the one
+    /// Deezer serves in its place, and the track token the media service
+    /// wants for it.
     pub fn track_token(
         &self,
         session: &Session,
         track_id: TrackId,
-    ) -> impl Future<Output = Result<String, LoadError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(TrackId, String), LoadError>> + Send + 'static {
         let request = self
             .gateway("song.getListData", &session.api_token)
             .header(COOKIE, session.cookie())
@@ -67,12 +69,25 @@ impl PrivateApi {
             let response: GatewayReply<ListData> =
                 request.send().await?.error_for_status()?.json().await?;
             let list = response.into_results()?;
-            let track = list.data.into_iter().next().ok_or_else(|| {
-                LoadError::Unavailable("Deezer has no media for this Track.".to_owned())
-            })?;
-            track.track_token.ok_or_else(|| {
+            let unavailable =
+                || LoadError::Unavailable("Deezer has no media for this Track.".to_owned());
+            let track = list.data.into_iter().next().ok_or_else(unavailable)?;
+            let (id, track) = if track.available() {
+                (track_id, track)
+            } else {
+                // The web player plays the fallback in its place, with its
+                // own id and token.
+                let fallback = track.fallback.ok_or_else(unavailable)?;
+                let id = fallback.id.as_deref().and_then(|id| id.parse().ok());
+                let id = id.ok_or_else(|| {
+                    LoadError::Malformed("the Track's fallback has no id".to_owned())
+                })?;
+                (TrackId(id), *fallback)
+            };
+            let track_token = track.track_token.ok_or_else(|| {
                 LoadError::Malformed("the Track's data has no track token".to_owned())
-            })
+            })?;
+            Ok((id, track_token))
         }
     }
 
@@ -131,6 +146,146 @@ impl PrivateApi {
                 .into_iter()
                 .map(TrackData::into_track)
                 .collect()
+        }
+    }
+
+    /// The ids of the Listener's Favorites, all in one call.
+    pub fn favorite_ids(
+        &self,
+        session: &Session,
+    ) -> impl Future<Output = Result<FavoriteIds, LoadError>> + Send + 'static {
+        // Without the checksum of an earlier answer, the gateway always
+        // sends the whole list.
+        let request = self
+            .gateway("song.getFavoriteIds", &session.api_token)
+            .header(COOKIE, session.cookie())
+            .json(&FavoriteIdsRequest {
+                start: 0,
+                nb: ALL_FAVORITES,
+            });
+        async move {
+            let response: GatewayReply<FavoriteIdsData> =
+                request.send().await?.error_for_status()?.json().await?;
+            response.into_results()?.into_favorite_ids()
+        }
+    }
+
+    /// The Tracks `ids` name, in that order.
+    pub fn tracks(
+        &self,
+        session: &Session,
+        ids: &[TrackId],
+    ) -> impl Future<Output = Result<Vec<Track>, LoadError>> + Send + 'static {
+        let request = self
+            .gateway("song.getListData", &session.api_token)
+            .header(COOKIE, session.cookie())
+            .json(&TracksRequest {
+                sng_ids: ids.iter().map(TrackId::to_string).collect(),
+            });
+        async move {
+            let response: GatewayReply<ListData> =
+                request.send().await?.error_for_status()?.json().await?;
+            response
+                .into_results()?
+                .data
+                .into_iter()
+                .map(TrackData::into_track)
+                .collect()
+        }
+    }
+
+    /// The Listener's Playlists, created and followed, as their profile
+    /// lists them.
+    pub fn playlists(
+        &self,
+        session: &Session,
+    ) -> impl Future<Output = Result<Vec<Playlist>, LoadError>> + Send + 'static {
+        let request = self
+            .gateway("deezer.pageProfile", &session.api_token)
+            .header(COOKIE, session.cookie())
+            .json(&PlaylistsRequest {
+                user_id: session.user_id.to_string(),
+                tab: "playlists",
+                nb: ALL_PLAYLISTS,
+            });
+        async move {
+            let response: GatewayReply<ProfileData> =
+                request.send().await?.error_for_status()?.json().await?;
+            response
+                .into_results()?
+                .tab
+                .playlists
+                .data
+                .into_iter()
+                .map(PlaylistRecord::into_playlist)
+                .collect()
+        }
+    }
+
+    /// Every Track of Playlist `playlist_id`, in its order, all in one call.
+    pub fn playlist_tracks(
+        &self,
+        session: &Session,
+        playlist_id: PlaylistId,
+    ) -> impl Future<Output = Result<Vec<Track>, LoadError>> + Send + 'static {
+        let request = self
+            .gateway("playlist.getSongs", &session.api_token)
+            .header(COOKIE, session.cookie())
+            .json(&PlaylistTracksRequest {
+                playlist_id: playlist_id.to_string(),
+                start: 0,
+                nb: ALL_PLAYLIST_TRACKS,
+            });
+        async move {
+            let response: GatewayReply<ListData> =
+                request.send().await?.error_for_status()?.json().await?;
+            response
+                .into_results()?
+                .data
+                .into_iter()
+                .map(TrackData::into_track)
+                .collect()
+        }
+    }
+
+    /// Marks Track `track_id` as a Favorite, from where it was started.
+    pub fn add_favorite(
+        &self,
+        session: &Session,
+        track_id: TrackId,
+        context: &ListenContext,
+    ) -> impl Future<Output = Result<(), LoadError>> + Send + 'static {
+        self.change_favorites("song.addFavorites", session, track_id, context)
+    }
+
+    /// Unmarks Track `track_id` as a Favorite.
+    pub fn remove_favorite(
+        &self,
+        session: &Session,
+        track_id: TrackId,
+        context: &ListenContext,
+    ) -> impl Future<Output = Result<(), LoadError>> + Send + 'static {
+        self.change_favorites("song.removeFavorites", session, track_id, context)
+    }
+
+    fn change_favorites(
+        &self,
+        method: &str,
+        session: &Session,
+        track_id: TrackId,
+        context: &ListenContext,
+    ) -> impl Future<Output = Result<(), LoadError>> + Send + 'static {
+        let request = self
+            .gateway(method, &session.api_token)
+            .header(COOKIE, session.cookie())
+            .json(&FavoritesRequest {
+                ids: [track_id.to_string()],
+                context: ListenContextRecord::new(context),
+            });
+        async move {
+            let response: GatewayReply<IgnoredAny> =
+                request.send().await?.error_for_status()?.json().await?;
+            response.into_results().map(|_| ())
         }
     }
 
@@ -302,7 +457,16 @@ struct ListenStat {
 #[derive(Serialize)]
 struct ListenContextRecord {
     t: &'static str,
-    id: String,
+    id: ContextId,
+}
+
+/// The web player writes most context ids as strings, but a Playlist's as a
+/// number.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum ContextId {
+    Text(String),
+    Number(u64),
 }
 
 impl ListenContextRecord {
@@ -310,11 +474,20 @@ impl ListenContextRecord {
     /// `log_contexts`: the page or list the Track was started from, and what
     /// identifies it there.
     fn new(context: &ListenContext) -> Self {
+        let text = |id: String| ContextId::Text(id);
         let (t, id) = match context {
-            ListenContext::Search { query } => ("search_page", query.clone()),
-            ListenContext::Album { album_id } => ("album_page", album_id.to_string()),
-            ListenContext::TopTracks { artist_id } => ("artist_top", artist_id.to_string()),
-            ListenContext::Mix { seed_id } => ("track_mix_contextual", seed_id.to_string()),
+            ListenContext::Search { query } => ("search_page", text(query.clone())),
+            ListenContext::Album { album_id } => ("album_page", text(album_id.to_string())),
+            ListenContext::TopTracks { artist_id } => ("artist_top", text(artist_id.to_string())),
+            ListenContext::Mix { seed_id } => ("track_mix_contextual", text(seed_id.to_string())),
+            // The web player has no type of its own for the Favorites: it
+            // reports them as the playlist they are stored in.
+            ListenContext::Favorites { playlist_id } => {
+                ("playlist_page", text(playlist_id.to_string()))
+            }
+            ListenContext::Playlist { playlist_id } => {
+                ("playlist_page", ContextId::Number(playlist_id.0))
+            }
         };
         Self { t, id }
     }
@@ -385,6 +558,130 @@ struct ListData {
     data: Vec<TrackData>,
 }
 
+/// Ids as strings, as the web player sends them.
+#[derive(Serialize)]
+struct TracksRequest {
+    sng_ids: Vec<String>,
+}
+
+/// More than any Listener has: the gateway hands every id over in one
+/// call, without pages.
+const ALL_FAVORITES: u32 = 10_000;
+
+#[derive(Serialize)]
+struct FavoriteIdsRequest {
+    start: u32,
+    nb: u32,
+}
+
+#[derive(Deserialize)]
+struct FavoriteIdsData {
+    data: Vec<FavoriteRecord>,
+    playlist_id: String,
+}
+
+#[derive(Deserialize)]
+struct FavoriteRecord {
+    #[serde(rename = "SNG_ID")]
+    id: String,
+    /// Unix seconds.
+    #[serde(rename = "DATE_FAVORITE")]
+    marked: u64,
+}
+
+impl FavoriteIdsData {
+    fn into_favorite_ids(mut self) -> Result<FavoriteIds, LoadError> {
+        let changed =
+            || LoadError::Changed("the Favorites are not described as expected".to_owned());
+        // Deezer lists them oldest first, but its order is not promised.
+        self.data.sort_by_key(|favorite| favorite.marked);
+        let tracks = self
+            .data
+            .into_iter()
+            .map(|favorite| favorite.id.parse().map(TrackId))
+            .collect::<Result<_, _>>()
+            .map_err(|_| changed())?;
+        Ok(FavoriteIds {
+            playlist_id: PlaylistId(self.playlist_id.parse().map_err(|_| changed())?),
+            tracks,
+        })
+    }
+}
+
+/// More than any Listener has: the profile lists every Playlist in one
+/// call.
+const ALL_PLAYLISTS: u32 = 10_000;
+
+#[derive(Serialize)]
+struct PlaylistsRequest {
+    /// A string, as the web player sends it.
+    #[serde(rename = "USER_ID")]
+    user_id: String,
+    tab: &'static str,
+    nb: u32,
+}
+
+#[derive(Deserialize)]
+struct ProfileData {
+    #[serde(rename = "TAB")]
+    tab: ProfileTab,
+}
+
+#[derive(Deserialize)]
+struct ProfileTab {
+    playlists: PlaylistList,
+}
+
+#[derive(Deserialize)]
+struct PlaylistList {
+    data: Vec<PlaylistRecord>,
+}
+
+#[derive(Deserialize)]
+struct PlaylistRecord {
+    #[serde(rename = "PLAYLIST_ID")]
+    id: String,
+    #[serde(rename = "TITLE")]
+    title: String,
+    #[serde(rename = "NB_SONG")]
+    track_count: usize,
+}
+
+impl PlaylistRecord {
+    fn into_playlist(self) -> Result<Playlist, LoadError> {
+        let id = self.id.parse().map_err(|_| {
+            LoadError::Changed("a Playlist is not described as expected".to_owned())
+        })?;
+        Ok(Playlist {
+            id: PlaylistId(id),
+            title: self.title,
+            track_count: self.track_count,
+        })
+    }
+}
+
+/// More than any Playlist holds: the gateway hands every Track over in one
+/// call, without pages.
+const ALL_PLAYLIST_TRACKS: u32 = 10_000;
+
+#[derive(Serialize)]
+struct PlaylistTracksRequest {
+    /// A string, as the web player sends it.
+    playlist_id: String,
+    start: u32,
+    nb: u32,
+}
+
+/// The web player sends the page the Track was marked from, as for a
+/// Listen.
+#[derive(Serialize)]
+struct FavoritesRequest {
+    #[serde(rename = "IDS")]
+    ids: [String; 1],
+    #[serde(rename = "CTXT")]
+    context: ListenContextRecord,
+}
+
 #[derive(Serialize)]
 struct MixRequest {
     /// A string, as the web player sends it.
@@ -414,12 +711,29 @@ struct TrackData {
     /// Only Mix Tracks have one.
     #[serde(rename = "__PAYLOAD__")]
     payload: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Empty when Deezer does not serve the Track itself.
+    #[serde(rename = "RIGHTS")]
+    rights: Option<serde_json::Map<String, serde_json::Value>>,
+    /// The Track Deezer serves in its place when it does not serve this one.
+    #[serde(rename = "FALLBACK")]
+    fallback: Option<Box<TrackData>>,
 }
 
 impl TrackData {
+    /// Whether Deezer serves this Track itself, as the web player decides:
+    /// neither `STATUS` nor an empty `MEDIA` tells. A Track described
+    /// without its rights is taken to be served.
+    fn available(&self) -> bool {
+        self.rights.as_ref().is_none_or(|rights| {
+            rights
+                .iter()
+                .any(|(name, value)| name.ends_with("_AVAILABLE") && value.as_bool() == Some(true))
+        })
+    }
+
     fn into_track(self) -> Result<Track, LoadError> {
-        let changed =
-            || LoadError::Changed("a Track of a Mix is not described as expected".to_owned());
+        let playable = self.available() || self.fallback.is_some();
+        let changed = || LoadError::Changed("a Track is not described as expected".to_owned());
         let (Some(id), Some(title), Some(artist), Some(album), Some(duration)) =
             (self.id, self.title, self.artist, self.album, self.duration)
         else {
@@ -431,7 +745,7 @@ impl TrackData {
             artist,
             album,
             duration: Duration::from_secs(duration.parse().map_err(|_| changed())?),
-            playable: true,
+            playable,
             cover: self.cover.as_deref().and_then(CoverId::new),
             mix_payload: self.payload.map(MixPayload),
         })
@@ -480,6 +794,7 @@ impl UserData {
             sid,
             api_token: self.api_token,
             license_token: self.user.options.license_token,
+            user_id: self.user.id,
         })
     }
 }

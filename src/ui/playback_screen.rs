@@ -25,6 +25,8 @@ pub struct NowPlaying<'a> {
     pub visualizer: &'a Visualizer,
     /// `None` while the Track names no Cover.
     pub cover: Option<&'a Cover>,
+    /// Whether the Listener marked the Track as a Favorite.
+    pub favorite: bool,
 }
 
 pub enum State<'a> {
@@ -109,7 +111,7 @@ pub fn render(
     let track = now_playing.track;
     frame.render_widget(
         Paragraph::new(vec![
-            Line::styled(track.title.as_str(), theme::title(accent)),
+            title_line(track, now_playing.favorite, accent),
             Line::raw(track.artist.as_str()),
             Line::styled(track.album.as_str(), theme::dimmed()),
         ])
@@ -197,6 +199,18 @@ pub fn render_notice(frame: &mut Frame, area: Rect, text: &str) {
         Span::styled(format!(" {} {text} ", icons::WARNING), theme::base()),
         line,
     );
+}
+
+/// The Track's title, with a heart when it is a Favorite.
+fn title_line(track: &Track, favorite: bool, accent: Color) -> Line<'_> {
+    let mut spans = vec![Span::styled(track.title.as_str(), theme::title(accent))];
+    if favorite {
+        spans.push(Span::styled(
+            format!(" {}", icons::HEART),
+            theme::title(theme::RED),
+        ));
+    }
+    Line::from(spans)
 }
 
 /// ` 󰕾 80% `, with what went wrong when it could not be remembered.

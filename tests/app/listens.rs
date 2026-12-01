@@ -373,20 +373,23 @@ fn a_listen_beyond_the_rate_limit_waits_for_its_turn_instead_of_being_dropped() 
     serve_track_and_mix(&harness);
     accept_listens(&harness);
     play_first_result(&mut harness);
-    // Sign-in, the Track's media, its Mix and the media of the Mix's first
-    // Track took 7 requests; the media of the Track replacing it and the
-    // Listen of the one replaced use up the window.
+    // Sign-in, the Favorites, the Track's media, its Mix and the media of
+    // the Mix's first Track took 8 requests; the media of the Track
+    // replacing it uses up the window, so neither Listen can go yet.
     harness.advance(Duration::from_secs(1));
     play_first_result_again(&mut harness);
     harness.advance(Duration::from_secs(2));
 
     harness.press(KeyCode::Char('q'));
-    assert_eq!(listens(&harness).len(), 1);
+    assert!(listens(&harness).is_empty());
 
     harness.advance(Duration::from_secs(10));
-    let listens = listens(&harness);
-    assert_eq!(listens.len(), 2, "{listens:?}");
-    assert_eq!(listens[1]["lt"], 2);
+    // Both Listens go out together once the window frees, so they may reach
+    // Deezer in either order: each one carries when its Track started.
+    let mut listens = listens(&harness);
+    listens.sort_by_key(|listen| listen["ts_listen"].as_u64());
+    let heard: Vec<_> = listens.iter().map(|listen| listen["lt"].clone()).collect();
+    assert_eq!(heard, [1, 2], "{listens:?}");
 }
 
 #[test]

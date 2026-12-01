@@ -1,0 +1,31 @@
+{
+  "request": {
+    "params": {
+      "media": {
+        "id": "2509817",
+        "type": "song",
+        "format": "MP3_128"
+      },
+      "type": 0,
+      "stat": {
+        "seek": 0,
+        "pause": 0,
+        "sync": 0
+      },
+      "lt": 37,
+      "ctxt": {
+        "t": "playlist_page",
+        "id": 9382099262
+      },
+      "payload": {},
+      "ls": [],
+      "ts_listen": 1796121422,
+      "is_shuffle": false,
+      "stream_id": "00000000-0000-4000-8000-000000000000"
+    }
+  },
+  "response": {
+    "error": [],
+    "results": "FAKE_LISTEN_RESULT_TOKEN"
+  }
+}

@@ -20,6 +20,7 @@
     "URL_MEDIA": "https://media.deezer.com",
     "USER": {
       "USER_ID": 1000000001,
+      "LOVEDTRACKS_ID": "9876543210",
       "BLOG_NAME": "FAKE_BLOG_NAME",
       "EMAIL": "FAKE_EMAIL",
       "FIRSTNAME": "FAKE_FIRSTNAME",
@@ -151,7 +152,6 @@
         "INSCRIPTION_DATE",
         "IS_FREEMIUM_COUNTRY",
         "LASTFM",
-        "LOVEDTRACKS_ID",
         "MULTI_ACCOUNT",
         "NEW_USER",
         "ONBOARDING_MODAL",

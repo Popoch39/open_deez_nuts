@@ -20,7 +20,7 @@ pub fn playback_keys(playing: bool, next: bool) -> Vec<KeyHint> {
         action: "Queue",
     };
     control_keys(playing, next)
-        .chain([queue, search_key(), quit_key()])
+        .chain([queue, library_key(), search_key(), quit_key()])
         .collect()
 }
 
@@ -60,6 +60,10 @@ fn control_keys(playing: bool, next: bool) -> impl Iterator<Item = KeyHint> {
             key: "p",
             action: "Previous",
         },
+        KeyHint {
+            key: "f",
+            action: "Favorite",
+        },
     ];
     let volume = KeyHint {
         key: "+/-",
@@ -71,6 +75,13 @@ fn control_keys(playing: bool, next: bool) -> impl Iterator<Item = KeyHint> {
         .flatten()
         .chain(next.then_some(skip))
         .chain([volume])
+}
+
+fn library_key() -> KeyHint {
+    KeyHint {
+        key: "b",
+        action: "Library",
+    }
 }
 
 fn search_key() -> KeyHint {
@@ -149,6 +160,31 @@ pub fn search_results_keys(enter: &'static str) -> Vec<KeyHint> {
     ]
 }
 
+/// `opened`: whether an entry's Tracks are shown, rather than the
+/// entries.
+pub fn library_keys(opened: bool) -> Vec<KeyHint> {
+    let (enter, escape) = if opened {
+        ("Play", "Back")
+    } else {
+        ("Open", "Close")
+    };
+    vec![
+        KeyHint {
+            key: "↑↓/jk",
+            action: "Select",
+        },
+        KeyHint {
+            key: "Enter",
+            action: enter,
+        },
+        KeyHint {
+            key: "Esc",
+            action: escape,
+        },
+        quit_key(),
+    ]
+}
+
 /// Inside an opened Album.
 pub fn album_keys() -> Vec<KeyHint> {
     vec![
@@ -198,12 +234,21 @@ pub fn artist_keys(enter: &'static str) -> Vec<KeyHint> {
     ]
 }
 
+/// Only the hints that fit whole are drawn, the first ones first: a hint
+/// cut short would show a key without what it does.
 pub fn render(frame: &mut Frame, area: Rect, hints: &[KeyHint], accent: Color) {
-    let mut spans = vec![Span::styled(
-        format!(" {} ", icons::KEYBOARD),
-        theme::dimmed(),
-    )];
-    spans.extend(badges(hints, accent));
+    let icon = Span::styled(format!(" {} ", icons::KEYBOARD), theme::dimmed());
+    let mut width = icon.width();
+    let fitting = hints
+        .iter()
+        .take_while(|hint| {
+            let separator = if width > icon.width() { 2 } else { 0 };
+            width += separator + Span::raw(hint.key).width() + 2 + Span::raw(hint.action).width();
+            width <= usize::from(area.width)
+        })
+        .count();
+    let mut spans = vec![icon];
+    spans.extend(badges(&hints[..fitting], accent));
     frame.render_widget(Line::from(spans), area);
 }
 

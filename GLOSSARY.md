@@ -41,7 +41,7 @@ An Artist's most popular Tracks as ranked by Deezer; what plays when an Artist i
 _Avoid_: Best of, hits
 
 **Queue**:
-The ordered Tracks scheduled to play after the current one: the rest of an Album, the rest of an Artist's Top Tracks, or the upcoming Tracks of a Mix.
+The ordered Tracks scheduled to play after the current one: the rest of an Album, of an Artist's Top Tracks, of a Playlist or of the Favorites, or the upcoming Tracks of a Mix.
 _Avoid_: Playlist, up next, tracklist
 
 **Mix**:
@@ -49,7 +49,16 @@ An open-ended sequence of Tracks that Deezer selects as similar to a seed Track.
 _Avoid_: Radio, autoplay, flow, playlist
 
 **Playlist**:
-A list of Tracks curated by a Deezer user. Not part of the product; named only to keep it distinct from a Mix.
+An ordered list of Tracks composed by a Deezer user, which the Listener created or added to their own account.
+_Avoid_: Tracklist, collection
+
+**Favorites**:
+The Tracks the Listener has marked with a heart on their Deezer account. Not a Playlist, even though Deezer stores them like one.
+_Avoid_: Likes, loved tracks, hearts, coups de cœur
+
+**Library**:
+The Listener's Favorites and Playlists, browsed from the player.
+_Avoid_: My Music, collection
 
 **Visualizer**:
 A live spectrum display of the audio the player itself is producing, not of the system's audio output.
