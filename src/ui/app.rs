@@ -25,6 +25,7 @@ use super::playback_screen::{self, NowPlaying};
 use super::queue_popup::QueuePopup;
 use super::search_popup::{CatalogueAnswer, CatalogueRequest, KeyOutcome, SearchId, SearchPopup};
 use super::sign_in_screen::{ArlSource, SignInScreen};
+use super::visualizer::Visualizer;
 use super::{footer, theme};
 use crate::arl_store::ArlStore;
 use crate::clock::Clock;
@@ -200,6 +201,7 @@ pub struct App {
     account: Account,
     search: SearchPopup,
     queue_popup: QueuePopup,
+    visualizer: Visualizer,
     current: Option<Current>,
     queue: QueueState,
     prefetch: Option<Prefetch>,
@@ -274,6 +276,7 @@ impl App {
             account: Account::signed_out(sign_in),
             search,
             queue_popup: QueuePopup::new(),
+            visualizer: Visualizer::new(),
             current: None,
             queue: QueueState::new(),
             prefetch: None,
@@ -1432,6 +1435,7 @@ impl App {
                 track: &current.track,
                 state,
                 heard_audio,
+                visualizer: &self.visualizer,
                 cover: self.cover.as_ref(),
             })
         });

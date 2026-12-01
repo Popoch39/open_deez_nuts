@@ -16,8 +16,9 @@ use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPast
 use ratatui::crossterm::execute;
 use ratatui_image::picker::Picker;
 
-/// How long to wait for input before drawing again.
-const FRAME_INTERVAL: Duration = Duration::from_millis(50);
+/// Time between two frames: 120 a second, as fast as a high refresh rate
+/// screen shows them, so that the Visualizer moves smoothly.
+const FRAME_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 120);
 
 /// How long closing waits for Listens still on their way to Deezer.
 const LISTEN_GRACE: Duration = Duration::from_secs(3);
@@ -107,10 +108,18 @@ fn finish_reporting_listens(app: &mut App) {
 }
 
 fn run(mut terminal: DefaultTerminal, app: &mut App) -> io::Result<()> {
+    let mut next_frame = Instant::now();
     while !app.has_quit() {
         app.update();
         terminal.draw(|frame| app.render(frame))?;
-        if event::poll(FRAME_INTERVAL)? {
+        // Paced from the previous frame rather than from the end of drawing,
+        // so that drawing time does not lower the frame rate. A late frame
+        // restarts the pace rather than being caught up in a burst.
+        next_frame = (next_frame + FRAME_INTERVAL).max(Instant::now());
+        while let Some(wait) = next_frame.checked_duration_since(Instant::now()) {
+            if !event::poll(wait)? {
+                break;
+            }
             app.handle_event(event::read()?);
         }
     }
