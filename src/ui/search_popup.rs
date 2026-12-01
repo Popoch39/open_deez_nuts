@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Flex, Layout, Position, Rect};
-use ratatui::style::Color;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 use ratatui_image::picker::Picker;
 
 use super::cover::{self, Cover};
@@ -682,23 +682,24 @@ impl SearchPopup {
         let [popup] = Layout::vertical([Constraint::Percentage(80)])
             .flex(Flex::Center)
             .areas(popup);
-        frame.render_widget(Clear, popup);
-        let block = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(theme::border())
-            .style(theme::base())
-            .title(Span::styled(
+        let inner = theme::render_panel(frame, popup, accent);
+        frame.render_widget(
+            Span::styled(
                 format!(" {} Search ", icons::SEARCH),
                 theme::title(theme::DEFAULT_ACCENT),
-            ));
-        let block = match &self.cap_problem {
-            Some(problem) => {
-                block.title_bottom(Span::styled(format!(" {problem} "), theme::dimmed()))
-            }
-            None => block,
-        };
-        let inner = block.inner(popup);
-        frame.render_widget(block, popup);
+            ),
+            popup,
+        );
+        if let Some(problem) = &self.cap_problem {
+            frame.render_widget(
+                Span::styled(format!(" {problem} "), theme::dimmed()),
+                Rect {
+                    y: popup.bottom().saturating_sub(1),
+                    height: 1,
+                    ..popup
+                },
+            );
+        }
         match self.views.last() {
             Some(View::Artist(view)) => return view.render(frame, inner, accent),
             Some(View::Album(view)) => return view.render(frame, inner, accent),
@@ -1134,9 +1135,12 @@ fn card(
     } else {
         theme::dimmed()
     };
+    let style = selected.map_or_else(Style::new, |accent| {
+        Style::new().bg(theme::selection(accent))
+    });
     [
-        Line::from(vec![margin.clone(), Span::styled(name, name_style)]),
-        Line::from(vec![margin, Span::styled(details, theme::dimmed())]),
+        Line::from(vec![margin.clone(), Span::styled(name, name_style)]).style(style),
+        Line::from(vec![margin, Span::styled(details, theme::dimmed())]).style(style),
     ]
 }
 

@@ -6,7 +6,7 @@ use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Flex, Layout, Position, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
+use ratatui::widgets::{Paragraph, Wrap};
 
 use super::{icons, theme};
 use crate::arl_store::ARL_VARIABLE;
@@ -173,15 +173,15 @@ impl SignInScreen {
         let [popup] = Layout::vertical([Constraint::Length(15)])
             .flex(Flex::Center)
             .areas(popup);
-        let block = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(theme::border())
-            .title(Span::styled(
+        // Nothing plays before signing in, so no Cover can give an accent.
+        let inner = theme::render_panel(frame, popup, theme::DEFAULT_ACCENT);
+        frame.render_widget(
+            Span::styled(
                 format!(" {} Sign in to Deezer ", icons::KEY),
                 theme::title(theme::DEFAULT_ACCENT),
-            ));
-        let inner = block.inner(popup);
-        frame.render_widget(block, popup);
+            ),
+            popup,
+        );
 
         let [help, field, _, status] = Layout::vertical([
             Constraint::Length(9),

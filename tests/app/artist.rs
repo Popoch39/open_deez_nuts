@@ -9,6 +9,7 @@ use ratatui::style::{Color, Modifier};
 use crate::listens::{accept_listens, listens};
 use crate::mix::{MIX_CALL, RECORDED_MIX, next_line, serve_media_of, starts_with_samples_of};
 use crate::support::{Harness, Upstream};
+use crate::visual_language::assert_footer_keys_are_badges;
 
 const SEARCH_TITLE: &str = "\u{f002} Search";
 const TOP_TRACKS_CALL: &str = "/artist/27/top?limit=10";
@@ -187,6 +188,7 @@ fn starting_an_artist_plays_their_top_tracks_in_order_of_popularity() {
     open_daft_punk(&mut harness);
     let in_the_artist = footer(&harness);
     assert!(in_the_artist.contains("s Start Artist"), "{in_the_artist}");
+    assert_footer_keys_are_badges(&harness);
 
     harness.press(KeyCode::Char('s'));
 

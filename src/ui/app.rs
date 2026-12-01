@@ -1418,10 +1418,16 @@ impl App {
             Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
         if let Some(sign_in) = self.account.sign_in_screen() {
             sign_in.render(frame, main);
-            footer::render(frame, footer_area, &footer::sign_in_keys());
+            footer::render(
+                frame,
+                footer_area,
+                &footer::sign_in_keys(),
+                theme::DEFAULT_ACCENT,
+            );
             return;
         }
         let now = self.services.clock.now();
+        let accent = cover::accent(self.cover.as_ref());
         let now_playing = self.current.as_ref().and_then(|current| {
             let (state, heard_audio) = match &current.status {
                 Status::Loading { .. } => (playback_screen::State::Loading, None),
@@ -1453,9 +1459,11 @@ impl App {
         if let Some(notice) = self.notice.as_ref().filter(|notice| now < notice.until) {
             playback_screen::render_notice(frame, main, &notice.text);
         }
+        if self.search.is_open() || self.queue_popup.is_open() {
+            theme::dim(frame.buffer_mut(), main, accent);
+        }
         let key_hints = if self.search.is_open() {
-            self.search
-                .render(frame, main, cover::accent(self.cover.as_ref()), now);
+            self.search.render(frame, main, accent, now);
             self.search.key_hints()
         } else if self.queue_popup.is_open() {
             let upcoming: Vec<_> = self
@@ -1464,12 +1472,12 @@ impl App {
                 .into_iter()
                 .flat_map(Queue::upcoming)
                 .collect();
-            self.queue_popup.render(frame, main, &upcoming);
+            self.queue_popup.render(frame, main, &upcoming, accent);
             footer::queue_keys(self.services.player.progress(now).is_some(), next.is_some())
         } else {
             footer::playback_keys(self.services.player.progress(now).is_some(), next.is_some())
         };
-        footer::render(frame, footer_area, &key_hints);
+        footer::render(frame, footer_area, &key_hints, accent);
     }
 }
 

@@ -6,7 +6,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
 use ratatui::style::Color;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
+use ratatui::widgets::{Paragraph, Wrap};
 
 use super::cover::{self, Cover};
 use super::visualizer::Visualizer;
@@ -50,25 +50,32 @@ pub fn render(
     offline: bool,
 ) {
     let accent = cover::accent(now_playing.and_then(|now_playing| now_playing.cover));
-    let mut block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(theme::border())
-        .title(Span::styled(
+    // The first and last rows carry what used to sit on the frame.
+    let inner = area.inner(Margin::new(1, 1));
+    let [title_row] = Layout::vertical([Constraint::Length(1)]).areas(area);
+    let bottom_row = Rect {
+        y: area.bottom().saturating_sub(1),
+        height: 1,
+        ..title_row
+    };
+    frame.render_widget(
+        Span::styled(
             format!(" {} Now Playing ", icons::MUSIC),
             theme::title(accent),
-        ))
-        .title_bottom(volume_line(volume, volume_problem));
+        ),
+        title_row,
+    );
     if offline {
-        block = block.title(
+        frame.render_widget(
             Line::styled(
                 format!(" {} Offline ", icons::OFFLINE),
                 theme::title(theme::RED),
             )
             .right_aligned(),
+            title_row,
         );
     }
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    frame.render_widget(volume_line(volume, volume_problem), bottom_row);
 
     let [upper_half, lower_half] =
         Layout::vertical([Constraint::Min(DETAILS_HEIGHT), Constraint::Percentage(50)])
@@ -155,7 +162,7 @@ pub fn render(
     }
 }
 
-/// `text` on the bottom border, for a notice about something the player
+/// `text` on the bottom row, for a notice about something the player
 /// did on its own.
 pub fn render_notice(frame: &mut Frame, area: Rect, text: &str) {
     let Some(row) = area.bottom().checked_sub(1) else {
