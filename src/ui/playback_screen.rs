@@ -7,6 +7,7 @@ use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
 
+use super::cover::{self, Cover};
 use super::{icons, theme, visualizer};
 use crate::deezer::Track;
 use crate::player::{HeardAudio, Progress, Volume};
@@ -17,6 +18,8 @@ pub struct NowPlaying<'a> {
     pub state: State<'a>,
     /// What the Visualizer shows; `None` while nothing is heard.
     pub heard_audio: Option<HeardAudio>,
+    /// `None` while the Track names no Cover.
+    pub cover: Option<&'a Cover>,
 }
 
 pub enum State<'a> {
@@ -63,25 +66,43 @@ pub fn render(
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let Some(now_playing) = now_playing else {
-        render_empty_state(frame, inner);
-        return;
-    };
     let [upper_half, lower_half] =
         Layout::vertical([Constraint::Min(DETAILS_HEIGHT), Constraint::Percentage(50)])
             .areas(inner);
-    let [details, _, state, _, progress, _, next_area] = Layout::vertical([
+    // The next Track runs under the Cover too, so that long names fit.
+    let [top, _, next_area] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(upper_half);
+    // Twice as wide as high makes it square in most fonts, while the details
+    // keep most of the width.
+    let cover_width = (top.height * 2).min(top.width.saturating_sub(3 * MARGIN) * 2 / 5);
+    let [cover_area, details_area] =
+        Layout::horizontal([Constraint::Length(cover_width), Constraint::Fill(1)])
+            .spacing(MARGIN)
+            .horizontal_margin(MARGIN)
+            .areas(top);
+    cover::render(
+        frame,
+        cover_area,
+        now_playing.and_then(|now_playing| now_playing.cover),
+    );
+
+    let Some(now_playing) = now_playing else {
+        render_empty_state(frame, details_area);
+        return;
+    };
+    let [details, _, state, _, progress] = Layout::vertical([
         Constraint::Length(3),
         Constraint::Length(1),
         Constraint::Length(3),
-        Constraint::Length(1),
-        Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
     ])
     .flex(Flex::Center)
-    .horizontal_margin(MARGIN)
-    .areas(upper_half);
+    .areas(details_area);
 
     let track = now_playing.track;
     frame.render_widget(
@@ -117,7 +138,7 @@ pub fn render(
                 Span::styled(format!(" · {}", next.artist), theme::dimmed()),
             ])
             .centered(),
-            next_area,
+            next_area.inner(Margin::new(MARGIN, 0)),
         );
     }
 }

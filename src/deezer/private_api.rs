@@ -10,7 +10,7 @@ use reqwest::header::{CONTENT_TYPE, COOKIE, SET_COOKIE};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
-use super::{Arl, Error, Listen, ListenContext, LoadError, Session, SignInError, Track};
+use super::{Arl, CoverId, Error, Listen, ListenContext, LoadError, Session, SignInError, Track};
 
 pub struct PrivateApi {
     http: reqwest::Client,
@@ -385,6 +385,8 @@ struct TrackData {
     artist: Option<String>,
     #[serde(rename = "ALB_TITLE")]
     album: Option<String>,
+    #[serde(rename = "ALB_PICTURE")]
+    cover: Option<String>,
     /// Seconds, as a string.
     #[serde(rename = "DURATION")]
     duration: Option<String>,
@@ -406,6 +408,7 @@ impl TrackData {
             album,
             duration: Duration::from_secs(duration.parse().map_err(|_| changed())?),
             playable: true,
+            cover: self.cover.as_deref().and_then(CoverId::new),
         })
     }
 }

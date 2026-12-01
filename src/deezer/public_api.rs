@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use super::{Album, Artist, Error, Track};
+use super::{Album, Artist, CoverId, Error, Track};
 
 /// How many Top Tracks an Artist is shown with, and plays when started.
 const TOP_TRACKS: u32 = 10;
@@ -192,6 +192,7 @@ struct ArtistRecord {
 #[derive(Deserialize)]
 struct AlbumRecord {
     title: String,
+    md5_image: Option<String>,
 }
 
 impl TrackRecord {
@@ -203,6 +204,7 @@ impl TrackRecord {
             album: self.album.title,
             duration: Duration::from_secs(self.duration),
             playable: self.readable.unwrap_or(true),
+            cover: self.album.md5_image.as_deref().and_then(CoverId::new),
         }
     }
 }

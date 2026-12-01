@@ -13,6 +13,7 @@ use odn::volume_store::VolumeStore;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste};
 use ratatui::crossterm::execute;
+use ratatui_image::picker::Picker;
 
 /// How long to wait for input before drawing again.
 const FRAME_INTERVAL: Duration = Duration::from_millis(50);
@@ -48,6 +49,10 @@ fn main() -> ExitCode {
 }
 
 fn play() -> io::Result<()> {
+    // Asks the terminal which image protocol it speaks. Must run before the
+    // interface reads input or switches screens, or the answer is lost. A
+    // terminal that does not answer gets the half-block mosaic.
+    let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
     let config_file = ConfigFile::default_location()?;
     let config = config_file.load().map_err(|error| {
         io::Error::other(format!(
@@ -74,6 +79,7 @@ fn play() -> io::Result<()> {
             .and_then(|text| Arl::new(&text)),
         volume_store: VolumeStore::default_location()?,
         config_path: config_file.path().to_owned(),
+        picker,
     });
     // Also installs a panic hook that restores the terminal before the
     // panic message is printed.

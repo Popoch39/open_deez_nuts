@@ -15,6 +15,7 @@ const PUBLIC_API_PREFIX: &str = "/public-api";
 const PRIVATE_API_PREFIX: &str = "/private-api";
 const MEDIA_PREFIX: &str = "/media";
 const CDN_PREFIX: &str = "/cdn";
+const IMAGES_PREFIX: &str = "/images-cdn";
 
 /// How long a release may take before the test gives up; only reached when
 /// the server is broken.
@@ -49,6 +50,8 @@ pub enum Upstream {
     Media,
     /// The CDN the media URLs point to.
     Cdn,
+    /// The CDN Covers are served from.
+    Images,
 }
 
 impl Upstream {
@@ -58,6 +61,7 @@ impl Upstream {
             Self::PrivateApi => PRIVATE_API_PREFIX,
             Self::Media => MEDIA_PREFIX,
             Self::Cdn => CDN_PREFIX,
+            Self::Images => IMAGES_PREFIX,
         }
     }
 }
@@ -145,6 +149,7 @@ impl FixtureServer {
             public_api: format!("http://{}{PUBLIC_API_PREFIX}", self.address),
             private_api: format!("http://{}{PRIVATE_API_PREFIX}", self.address),
             media: format!("http://{}{MEDIA_PREFIX}", self.address),
+            images: format!("http://{}{IMAGES_PREFIX}", self.address),
         }
     }
 
@@ -381,6 +386,7 @@ async fn route(
         Upstream::PrivateApi,
         Upstream::Media,
         Upstream::Cdn,
+        Upstream::Images,
     ]
     .into_iter()
     .find_map(|upstream| {

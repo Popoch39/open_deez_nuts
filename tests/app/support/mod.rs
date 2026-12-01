@@ -23,6 +23,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Cell;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use ratatui_image::picker::Picker;
 
 pub use audio::MemorySink;
 pub use clock::{CLOCK_START_UNIX_SECONDS, ManualClock};
@@ -211,6 +212,9 @@ impl Launch {
                 .map(|arl| Arl::new(arl).expect("a well-formed test ARL")),
             volume_store: VolumeStore::in_data_home(self.data_dir.path()),
             config_path: config_file.path().to_owned(),
+            // Real image protocols cannot be read back from an in-memory
+            // terminal; the mosaic can, cell by cell.
+            picker: Picker::halfblocks(),
         });
         let terminal = Terminal::new(TestBackend::new(self.width, self.height))
             .expect("the in-memory terminal cannot fail to open");
@@ -312,6 +316,12 @@ impl Harness {
             .map(|row| row.iter().map(Cell::symbol).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// Columns and rows of the terminal.
+    pub fn size(&self) -> (u16, u16) {
+        let area = self.terminal.backend().buffer().area;
+        (area.width, area.height)
     }
 
     pub fn cell(&self, x: u16, y: u16) -> &Cell {

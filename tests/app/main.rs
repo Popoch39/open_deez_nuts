@@ -7,6 +7,7 @@ mod support;
 mod album;
 mod arl_expiry;
 mod artist;
+mod cover;
 mod harness;
 mod listens;
 mod mix;

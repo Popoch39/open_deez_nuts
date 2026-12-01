@@ -1,6 +1,7 @@
 //! The Deezer layer: the official public API and the private web API behind
 //! one interface (ADR 0002).
 
+mod images;
 mod media;
 mod private_api;
 mod public_api;
@@ -37,6 +38,8 @@ pub struct Endpoints {
     pub private_api: String,
     /// Media service: turns track tokens into media URLs.
     pub media: String,
+    /// The CDN that serves Covers.
+    pub images: String,
 }
 
 impl Endpoints {
@@ -45,6 +48,7 @@ impl Endpoints {
             public_api: "https://api.deezer.com".to_owned(),
             private_api: "https://www.deezer.com".to_owned(),
             media: "https://media.deezer.com".to_owned(),
+            images: "https://cdn-images.dzcdn.net".to_owned(),
         }
     }
 }
@@ -60,6 +64,24 @@ pub struct Track {
     /// blocked in the Listener's country). True does not promise that it
     /// will play.
     pub playable: bool,
+    /// The Cover of its Album, when Deezer names one.
+    pub cover: Option<CoverId>,
+}
+
+/// How Deezer names a Cover on its image CDN, the same for every size.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CoverId(String);
+
+impl CoverId {
+    /// `None` unless `text` can stand in a URL path as it is: Deezer names
+    /// Covers with hexadecimal digests, and sends an empty name for none.
+    pub fn new(text: &str) -> Option<Self> {
+        (!text.is_empty()
+            && text
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric()))
+        .then(|| Self(text.to_owned()))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -280,6 +302,7 @@ fn http_client() -> reqwest::Client {
 /// The one entry point to Deezer for the rest of the application.
 pub struct Deezer {
     public_api: public_api::PublicApi,
+    images: images::ImageCdn,
     private_api: private_api::PrivateApi,
     media: media::MediaService,
     stream_keys: StreamKeys,
@@ -299,6 +322,7 @@ impl Deezer {
     pub fn new(endpoints: Endpoints, clock: Arc<dyn Clock>, stream_keys: StreamKeys) -> Self {
         Self {
             public_api: public_api::PublicApi::new(endpoints.public_api),
+            images: images::ImageCdn::new(endpoints.images),
             private_api: private_api::PrivateApi::new(endpoints.private_api),
             media: media::MediaService::new(endpoints.media),
             stream_keys,
@@ -457,6 +481,15 @@ impl Deezer {
             .expect("rate limiter lock poisoned")
             .acquire(self.clock.now(), 1)
             .map_err(|retry_after| RateLimited { retry_after })
+    }
+
+    /// Fetches Cover `cover`, encoded as the CDN serves it. Not rate-limited:
+    /// like media downloads, it goes to a CDN, not to Deezer's APIs.
+    pub fn cover(
+        &self,
+        cover: &CoverId,
+    ) -> impl Future<Output = Result<Vec<u8>, Error>> + Send + 'static {
+        self.images.cover(cover)
     }
 
     /// Takes `requests` slots at once, or none.
