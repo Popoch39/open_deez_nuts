@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -11,6 +11,10 @@ use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph, Wrap};
 use ratatui_image::picker::Picker;
+
+mod listen_reports;
+
+use listen_reports::ListenReports;
 
 use super::cover::{self, Cover};
 use super::playback_screen::{self, NowPlaying};
@@ -238,11 +242,7 @@ pub struct App {
     /// When the ARL was last checked again after Deezer refused the session.
     last_renewal: Option<Instant>,
     connection: Connection,
-    /// Listens waiting to be sent, oldest first.
-    pending_listens: VecDeque<Listen>,
-    /// Until when the rate limit holds pending Listens back.
-    listens_postponed_until: Option<Instant>,
-    listens_in_flight: usize,
+    listens: ListenReports,
     /// Where background work hands its Completion back.
     completion_sender: Sender<Completion>,
     completions: Receiver<Completion>,
@@ -300,9 +300,7 @@ impl App {
             last_load: LoadId(0),
             last_renewal: None,
             connection: Connection::Online,
-            pending_listens: VecDeque::new(),
-            listens_postponed_until: None,
-            listens_in_flight: 0,
+            listens: ListenReports::new(),
             completion_sender,
             completions,
             in_flight_requests: 0,
@@ -1271,7 +1269,7 @@ impl App {
         else {
             return;
         };
-        self.pending_listens.push_back(Listen {
+        self.listens.push(Listen {
             track_id: track.id,
             mix_payload: track.mix_payload.clone(),
             quality: *quality,
@@ -1296,29 +1294,18 @@ impl App {
         if matches!(self.connection, Connection::Offline { .. }) {
             return;
         }
-        if self
-            .listens_postponed_until
-            .is_some_and(|until| now < until)
-        {
-            return;
-        }
-        self.listens_postponed_until = None;
         let mut requests = Vec::new();
-        while let Some(listen) = self.pending_listens.front() {
-            match self.services.deezer.report_listen(session, listen) {
-                Ok(request) => {
-                    if let Some(listen) = self.pending_listens.pop_front() {
-                        requests.push((listen, request));
-                    }
-                }
+        while let Some(listen) = self.listens.next_due(now) {
+            match self.services.deezer.report_listen(session, &listen) {
+                Ok(request) => requests.push((listen, request)),
                 Err(limited) => {
-                    self.listens_postponed_until = Some(now + limited.retry_after);
+                    self.listens.postpone(listen, now + limited.retry_after);
                     break;
                 }
             }
         }
         for (listen, request) in requests {
-            self.listens_in_flight += 1;
+            self.listens.sent();
             self.spawn(async move {
                 // A failed report must not interrupt the music, and is not
                 // retried: Deezer may have counted it even if its answer was
@@ -1334,11 +1321,11 @@ impl App {
     }
 
     /// A Listen refused for a stale session goes first once the session is
-    /// renewed, since every Listen must reach Deezer (ADR 0002).
+    /// renewed.
     fn listen_reported(&mut self, refused: Option<Listen>) {
-        self.listens_in_flight -= 1;
-        if let Some(listen) = refused {
-            self.pending_listens.push_front(listen);
+        let session_refused = refused.is_some();
+        self.listens.reported(refused);
+        if session_refused {
             self.session_expired(self.services.clock.now());
         }
     }
@@ -1346,7 +1333,7 @@ impl App {
     /// Whether Listens are still on their way to Deezer, so that closing
     /// the player can wait for them.
     pub fn is_reporting_listens(&self) -> bool {
-        !self.pending_listens.is_empty() || self.listens_in_flight > 0
+        self.listens.is_reporting()
     }
 
     fn sign_in_finished(&mut self, verdict: Result<Session, SignInError>) {
