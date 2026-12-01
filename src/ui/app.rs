@@ -12,8 +12,10 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph, Wrap};
 use ratatui_image::picker::Picker;
 
+mod account;
 mod listen_reports;
 
+use account::{ARL_EXPIRED, Account};
 use listen_reports::ListenReports;
 
 use super::cover::{self, Cover};
@@ -69,24 +71,6 @@ enum Completion {
         queue: QueueId,
         seed: Track,
         tracks: Result<Vec<Track>, LoadError>,
-    },
-}
-
-enum Account {
-    SignedOut(SignInScreen),
-    SignedIn(Session),
-    /// Deezer refused the session; the ARL is checked again to tell a stale
-    /// session from an ARL that expired or was revoked. Nothing else is sent
-    /// meanwhile.
-    Renewing {
-        session: Session,
-        /// When the check is due to be sent; `None` once it has been.
-        send_at: Option<Instant>,
-    },
-    /// Deezer no longer accepts the ARL. The Track playing finishes from
-    /// memory, then the sign-in screen comes back with `problem`.
-    Expired {
-        problem: String,
     },
 }
 
@@ -206,15 +190,6 @@ const MAX_SKIPS_IN_A_ROW: usize = 3;
 const MIN_WIDTH: u16 = 60;
 const MIN_HEIGHT: u16 = 16;
 
-/// The least time between two checks of the ARL after Deezer refused the
-/// session, so that a session refused again right after its renewal is not
-/// renewed in a loop. Also the wait before retrying a check that failed.
-const RENEWAL_INTERVAL: Duration = Duration::from_secs(10);
-
-const ARL_EXPIRED: &str = "Deezer no longer accepts your ARL: it expired or was revoked. Paste a fresh one to carry on where you were.";
-const NO_LONGER_PAID: &str =
-    "Your Deezer account is no longer on a paid offer: a paid Deezer subscription is required.";
-
 pub struct App {
     services: Services,
     account: Account,
@@ -239,8 +214,6 @@ pub struct App {
     /// Queue they came from, for "previous" to step back through.
     played: Vec<Played>,
     last_load: LoadId,
-    /// When the ARL was last checked again after Deezer refused the session.
-    last_renewal: Option<Instant>,
     connection: Connection,
     listens: ListenReports,
     /// Where background work hands its Completion back.
@@ -283,7 +256,7 @@ impl App {
         let (completion_sender, completions) = channel();
         Self {
             services,
-            account: Account::SignedOut(sign_in),
+            account: Account::signed_out(sign_in),
             search: SearchPopup::new(),
             queue_popup: QueuePopup::new(),
             current: None,
@@ -298,7 +271,6 @@ impl App {
             unplayable_in_a_row: 0,
             played: Vec::new(),
             last_load: LoadId(0),
-            last_renewal: None,
             connection: Connection::Online,
             listens: ListenReports::new(),
             completion_sender,
@@ -315,7 +287,7 @@ impl App {
         let key = match event {
             Event::Key(key) => key,
             Event::Paste(text) => {
-                if let Account::SignedOut(sign_in) = &mut self.account {
+                if let Some(sign_in) = self.account.sign_in_screen_mut() {
                     sign_in.paste(&text);
                 }
                 return;
@@ -331,7 +303,7 @@ impl App {
             self.quit();
             return;
         }
-        if let Account::SignedOut(sign_in) = &mut self.account {
+        if let Some(sign_in) = self.account.sign_in_screen_mut() {
             sign_in.handle_key(key, self.services.clock.now());
             return;
         }
@@ -784,7 +756,7 @@ impl App {
     }
 
     fn start_due_sign_in(&mut self, now: Instant) {
-        let Account::SignedOut(sign_in) = &mut self.account else {
+        let Some(sign_in) = self.account.sign_in_screen_mut() else {
             return;
         };
         let Some(arl) = sign_in.due_check(now) else {
@@ -805,37 +777,24 @@ impl App {
         // Deezer answered, so it is reachable: an expired session is never
         // taken for a lost network.
         self.connection = Connection::Online;
-        let Account::SignedIn(session) = &self.account else {
-            return;
-        };
-        let send_at = self
-            .last_renewal
-            .map_or(now, |last| now.max(last + RENEWAL_INTERVAL));
-        self.account = Account::Renewing {
-            session: session.clone(),
-            send_at: Some(send_at),
-        };
+        self.account.session_expired(now);
     }
 
     fn start_due_renewal(&mut self, now: Instant) {
-        let Account::Renewing { session, send_at } = &mut self.account else {
+        let Some(session) = self.account.due_renewal(now) else {
             return;
         };
-        if !send_at.is_some_and(|due| due <= now) {
-            return;
-        }
         match self.services.deezer.renew(session) {
             Ok(request) => {
-                *send_at = None;
-                self.last_renewal = Some(now);
+                self.account.renewal_sent(now);
                 self.spawn(async move { Completion::Renewal(request.await) });
             }
-            Err(limited) => *send_at = Some(now + limited.retry_after),
+            Err(limited) => self.account.renewal_postponed(now + limited.retry_after),
         }
     }
 
     fn renewal_finished(&mut self, verdict: Result<Session, SignInError>) {
-        if !matches!(self.account, Account::Renewing { .. }) {
+        if !self.account.is_renewing() {
             return;
         }
         let now = self.services.clock.now();
@@ -844,29 +803,12 @@ impl App {
         } else {
             self.connection = Connection::Online;
         }
-        let Account::Renewing { send_at, .. } = &mut self.account else {
-            return;
-        };
-        self.account = match verdict {
-            Ok(session) => Account::SignedIn(session),
-            Err(SignInError::Rejected) => Account::Expired {
-                problem: ARL_EXPIRED.to_owned(),
-            },
-            Err(SignInError::FreeAccount) => Account::Expired {
-                problem: NO_LONGER_PAID.to_owned(),
-            },
-            // Not being able to check the ARL says nothing about it: it is
-            // checked again later, and the Listener is not signed out.
-            Err(SignInError::Failed(_)) => {
-                *send_at = Some(now + RENEWAL_INTERVAL);
-                return;
-            }
-        };
+        self.account.renewal_finished(verdict, now);
     }
 
     fn start_due_load(&mut self, now: Instant) {
         let offline_until = self.offline_until(now);
-        let Account::SignedIn(session) = &self.account else {
+        let Some(session) = self.account.session() else {
             return;
         };
         let Some(Current {
@@ -1056,7 +998,7 @@ impl App {
     /// Asks for a Mix seeded by the Track playing, once the Queue wants one.
     fn start_due_mix(&mut self, now: Instant) {
         let offline_until = self.offline_until(now);
-        let Account::SignedIn(session) = &self.account else {
+        let Some(session) = self.account.session() else {
             return;
         };
         if self.mix_retry.is_some() {
@@ -1093,7 +1035,7 @@ impl App {
     /// Asks again for a Mix that could not be fetched for lack of network.
     fn start_due_mix_retry(&mut self, now: Instant) {
         let offline_until = self.offline_until(now);
-        let Account::SignedIn(session) = &self.account else {
+        let Some(session) = self.account.session() else {
             return;
         };
         let Some(retry) = &mut self.mix_retry else {
@@ -1161,7 +1103,7 @@ impl App {
     /// Loads the next Track while the current one plays.
     fn start_due_prefetch(&mut self, now: Instant) {
         let offline_until = self.offline_until(now);
-        if !matches!(self.account, Account::SignedIn(_))
+        if self.account.session().is_none()
             || !matches!(
                 self.current,
                 Some(Current {
@@ -1200,7 +1142,7 @@ impl App {
         if !send_at.is_some_and(|due| due <= now) {
             return;
         }
-        let Account::SignedIn(session) = &self.account else {
+        let Some(session) = self.account.session() else {
             return;
         };
         let load = *load;
@@ -1233,7 +1175,7 @@ impl App {
                 self.leave_current();
             }
         }
-        if let Account::Expired { problem } = &self.account {
+        if self.account.is_expired() {
             // The Queue stays as it is, to carry on with its next Track once
             // the Listener has signed in again.
             let playing = matches!(
@@ -1244,7 +1186,7 @@ impl App {
                 })
             );
             if !playing {
-                self.account = Account::SignedOut(SignInScreen::with_problem(problem.clone()));
+                self.account.sign_out_expired();
             }
             return;
         }
@@ -1285,7 +1227,7 @@ impl App {
     /// Sends the pending Listens the rate limit allows; the others wait for
     /// their turn, since every Listen must reach Deezer (ADR 0002).
     fn start_due_listens(&mut self, now: Instant) {
-        let Account::SignedIn(session) = &self.account else {
+        let Some(session) = self.account.session() else {
             return;
         };
         // A failed report is not retried, so Listens wait until another
@@ -1337,7 +1279,7 @@ impl App {
     }
 
     fn sign_in_finished(&mut self, verdict: Result<Session, SignInError>) {
-        let Account::SignedOut(sign_in) = &mut self.account else {
+        let Some(sign_in) = self.account.sign_in_screen_mut() else {
             return;
         };
         let (verdict, session) = match verdict {
@@ -1357,7 +1299,7 @@ impl App {
             return;
         }
         if let Some(session) = session {
-            self.account = Account::SignedIn(session);
+            self.account.signed_in(session);
         }
     }
 
@@ -1404,7 +1346,7 @@ impl App {
         }
         let [main, footer_area] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
-        if let Account::SignedOut(sign_in) = &self.account {
+        if let Some(sign_in) = self.account.sign_in_screen() {
             sign_in.render(frame, main);
             footer::render(frame, footer_area, &footer::sign_in_keys());
             return;
