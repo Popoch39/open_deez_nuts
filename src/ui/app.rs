@@ -1462,8 +1462,9 @@ impl App {
         if self.search.is_open() || self.queue_popup.is_open() {
             theme::dim(frame.buffer_mut(), main, accent);
         }
+        let playing = self.current.as_ref().map(|current| current.track.id);
         let key_hints = if self.search.is_open() {
-            self.search.render(frame, main, accent, now);
+            self.search.render(frame, main, accent, playing, now);
             self.search.key_hints()
         } else if self.queue_popup.is_open() {
             let upcoming: Vec<_> = self
@@ -1472,7 +1473,8 @@ impl App {
                 .into_iter()
                 .flat_map(Queue::upcoming)
                 .collect();
-            self.queue_popup.render(frame, main, &upcoming, accent);
+            self.queue_popup
+                .render(frame, main, &upcoming, accent, playing);
             footer::queue_keys(self.services.player.progress(now).is_some(), next.is_some())
         } else {
             footer::playback_keys(self.services.player.progress(now).is_some(), next.is_some())

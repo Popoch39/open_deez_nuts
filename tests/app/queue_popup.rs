@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use ratatui::crossterm::event::KeyCode;
+use ratatui::style::Modifier;
 
 use crate::mix::{
     AROUND_THE_WORLD, DIGITAL_LOVE, MIX_CALL, RATE_LIMIT_WINDOW, serve_media_of, serve_refill,
@@ -10,6 +11,7 @@ use crate::mix::{
 };
 use crate::playing::{TRACK_SECONDS, play_first_result, serve_track};
 use crate::support::{Harness, Upstream};
+use crate::visual_language::luminance;
 
 const QUEUE_TITLE: &str = "\u{f03a} Queue";
 const QUEUE_KEY: KeyCode = KeyCode::Char('u');
@@ -93,6 +95,30 @@ fn a_key_opens_a_popup_listing_the_upcoming_tracks_in_order_as_cards() {
     // Two-line cards: the details sit under the name.
     let details = screen.lines().nth(first.0 + 1).unwrap_or_default();
     assert!(details.contains("Daft Punk · Discovery"), "{screen}");
+}
+
+#[test]
+fn queued_tracks_are_drawn_like_search_results() {
+    let mut harness = Harness::launch();
+    serve_track_and_mix(&harness);
+    play_first_result(&mut harness);
+
+    harness.press(QUEUE_KEY);
+
+    let screen = harness.screen();
+    let (row, column) = position_of(&screen, "Aerodynamic").expect(&screen);
+    let (x, y) = (column as u16, row as u16);
+    assert_ne!(harness.cell(x - 2, y).symbol().trim(), "", "{screen}");
+    // The details sit under the name, past the icon.
+    let details_column =
+        position_of(&screen, "Daft Punk · Discovery · 3:32").map(|(_, column)| column);
+    assert_eq!(details_column, Some(column), "{screen}");
+    let name = harness.cell(x, y);
+    assert!(!name.modifier.contains(Modifier::BOLD), "{screen}");
+    assert!(
+        luminance(name.fg) > luminance(harness.cell(x, y + 1).fg),
+        "{screen}"
+    );
 }
 
 #[test]

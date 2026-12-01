@@ -674,8 +674,16 @@ impl SearchPopup {
         SearchId(self.latest.0 + 1)
     }
 
-    /// `accent` marks the selected result.
-    pub fn render(&self, frame: &mut Frame, area: Rect, accent: Color, now: Instant) {
+    /// `accent` marks the selected result; `playing` is the Track now
+    /// playing, marked wherever it is listed.
+    pub fn render(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        accent: Color,
+        playing: Option<TrackId>,
+        now: Instant,
+    ) {
         let [popup] = Layout::horizontal([Constraint::Percentage(70)])
             .flex(Flex::Center)
             .areas(area);
@@ -701,8 +709,8 @@ impl SearchPopup {
             );
         }
         match self.views.last() {
-            Some(View::Artist(view)) => return view.render(frame, inner, accent),
-            Some(View::Album(view)) => return view.render(frame, inner, accent),
+            Some(View::Artist(view)) => return view.render(frame, inner, accent, playing),
+            Some(View::Album(view)) => return view.render(frame, inner, accent, playing),
             None => {}
         }
 
@@ -713,7 +721,7 @@ impl SearchPopup {
         ])
         .areas(inner);
         self.render_field(frame, field);
-        self.render_results(frame, results, accent, now);
+        self.render_results(frame, results, Rows::new(results, accent, playing), now);
     }
 
     fn render_field(&self, frame: &mut Frame, area: Rect) {
@@ -732,7 +740,7 @@ impl SearchPopup {
         frame.set_cursor_position(Position::new(cursor_x.min(area.right()), area.y));
     }
 
-    fn render_results(&self, frame: &mut Frame, area: Rect, accent: Color, now: Instant) {
+    fn render_results(&self, frame: &mut Frame, area: Rect, rows: Rows, now: Instant) {
         let lines = match &self.results {
             Results::Idle => Vec::new(),
             Results::Loading => SKELETON_WIDTHS
@@ -744,38 +752,40 @@ impl SearchPopup {
                 artists,
                 albums,
             } => {
-                self.render_loaded(frame, area, accent, tracks, artists, albums);
+                self.render_loaded(frame, area, rows, tracks, artists, albums);
                 return;
             }
-            Results::Failed(message) => vec![Line::styled(
-                format!("{CARD_MARGIN}{message}"),
-                theme::dimmed(),
-            )],
+            Results::Failed(message) => vec![failure(message.clone())],
             Results::Offline => vec![
-                Line::styled(
-                    format!("{CARD_MARGIN}{} Offline", icons::OFFLINE),
+                notice(
+                    icons::OFFLINE,
+                    "Offline".to_owned(),
                     theme::title(theme::RED),
                 ),
-                Line::styled(
-                    format!("{CARD_MARGIN}Results will appear once Deezer is reachable again"),
+                notice(
+                    "",
+                    "Results will appear once Deezer is reachable again".to_owned(),
                     theme::dimmed(),
                 ),
             ],
             Results::DailyLimitReached { until } => vec![
-                Line::styled(
-                    format!("{CARD_MARGIN}Daily search limit reached"),
+                notice(
+                    icons::WARNING,
+                    "Daily search limit reached".to_owned(),
                     theme::title(theme::RED),
                 ),
-                Line::styled(
+                notice(
+                    "",
                     format!(
-                        "{CARD_MARGIN}Next search available in {}",
+                        "Next search available in {}",
                         format_wait(until.saturating_duration_since(now))
                     ),
                     theme::dimmed(),
                 ),
-                Line::styled(
+                notice(
+                    "",
                     format!(
-                        "{CARD_MARGIN}At most {DAILY_SEARCHES} searches a day, so that Deezer does not block odn"
+                        "At most {DAILY_SEARCHES} searches a day, so that Deezer does not block odn"
                     ),
                     theme::dimmed(),
                 ),
@@ -789,12 +799,12 @@ impl SearchPopup {
         &self,
         frame: &mut Frame,
         area: Rect,
-        accent: Color,
+        rows: Rows,
         tracks: &[Track],
         artists: &Pending<Vec<Artist>>,
         albums: &Pending<Vec<Album>>,
     ) {
-        let mut list = SectionList::new(self.selected, accent, &self.searched);
+        let mut list = SectionList::new(self.selected, rows, &self.searched);
         list.section("Tracks", &Pending::Loaded(tracks), track_card);
         list.section("Artists", artists, artist_card);
         list.section("Albums", albums, album_card);
@@ -807,8 +817,7 @@ impl SearchPopup {
 struct SectionList<'a> {
     lines: Vec<Line<'static>>,
     selected: usize,
-    /// Marks the selected card.
-    accent: Color,
+    rows: Rows,
     /// Index of the first card of the next section.
     next_index: usize,
     /// The line after the selected card.
@@ -817,11 +826,11 @@ struct SectionList<'a> {
 }
 
 impl<'a> SectionList<'a> {
-    fn new(selected: usize, accent: Color, searched: &'a str) -> Self {
+    fn new(selected: usize, rows: Rows, searched: &'a str) -> Self {
         Self {
             lines: Vec::new(),
             selected,
-            accent,
+            rows,
             next_index: 0,
             selection_end: 0,
             searched,
@@ -832,7 +841,7 @@ impl<'a> SectionList<'a> {
         &mut self,
         name: &'static str,
         items: &Pending<L>,
-        card: impl Fn(&T, Option<Color>) -> [Line<'static>; 2],
+        card: impl Fn(&T) -> Card,
     ) {
         if !self.lines.is_empty() {
             self.lines.push(Line::default());
@@ -849,18 +858,16 @@ impl<'a> SectionList<'a> {
             Pending::Loaded(items) => {
                 for item in items.as_ref() {
                     let selected = self.next_index == self.selected;
-                    self.lines
-                        .extend(card(item, selected.then_some(self.accent)));
+                    self.lines.extend(self.rows.card(&card(item), selected));
                     if selected {
                         self.selection_end = self.lines.len();
                     }
                     self.next_index += 1;
                 }
             }
-            Pending::Failed(message) => self.lines.push(Line::styled(
-                format!("{CARD_MARGIN}{name} could not be found. {message}"),
-                theme::dimmed(),
-            )),
+            Pending::Failed(message) => self
+                .lines
+                .push(failure(format!("{name} could not be found. {message}"))),
         }
     }
 
@@ -928,7 +935,7 @@ impl ArtistView {
 
     /// The Artist's name and details, then their Top Tracks, then their
     /// Albums.
-    fn render(&self, frame: &mut Frame, area: Rect, accent: Color) {
+    fn render(&self, frame: &mut Frame, area: Rect, accent: Color, playing: Option<TrackId>) {
         let [header, _, list_area] = Layout::vertical([
             Constraint::Length(HEADER_HEIGHT),
             Constraint::Length(1),
@@ -939,9 +946,11 @@ impl ArtistView {
             frame,
             header,
             self.picture.as_ref(),
-            artist_card(&self.artist, None),
+            &artist_card(&self.artist),
+            accent,
         );
-        let mut list = SectionList::new(self.selected, accent, &self.artist.name);
+        let rows = Rows::new(list_area, accent, playing);
+        let mut list = SectionList::new(self.selected, rows, &self.artist.name);
         list.section("Top Tracks", &self.top_tracks, track_card);
         list.section("Albums", &self.albums, album_card);
         list.render(frame, list_area);
@@ -986,7 +995,7 @@ impl AlbumView {
     }
 
     /// The Album's name and details, then its Tracks in order.
-    fn render(&self, frame: &mut Frame, area: Rect, accent: Color) {
+    fn render(&self, frame: &mut Frame, area: Rect, accent: Color, playing: Option<TrackId>) {
         let [header, _, list] = Layout::vertical([
             Constraint::Length(HEADER_HEIGHT),
             Constraint::Length(1),
@@ -997,27 +1006,22 @@ impl AlbumView {
             frame,
             header,
             self.cover.as_ref(),
-            album_card(&self.album, None),
+            &album_card(&self.album),
+            accent,
         );
         let lines = match &self.tracks {
             Pending::Due(_) | Pending::Sent => SKELETON_WIDTHS
                 .iter()
                 .flat_map(|&(name, details)| skeleton_card(name, details))
                 .collect(),
-            Pending::Failed(message) => vec![Line::styled(
-                format!("{CARD_MARGIN}{message}"),
-                theme::dimmed(),
-            )],
+            Pending::Failed(message) => vec![failure(message.clone())],
             Pending::Loaded(tracks) => {
+                let rows = Rows::new(list, accent, playing);
                 let lines: Vec<_> = tracks
                     .iter()
                     .enumerate()
                     .flat_map(|(index, track)| {
-                        album_track_card(
-                            index + 1,
-                            track,
-                            (index == self.selected).then_some(accent),
-                        )
+                        rows.card(&album_track_card(index + 1, track), index == self.selected)
                     })
                     .collect();
                 let selection_end = (self.selected + 1) * usize::from(CARD_HEIGHT);
@@ -1034,12 +1038,7 @@ impl AlbumView {
 const HEADER_HEIGHT: u16 = 6;
 
 /// The Cover, or its placeholder, then the card beside it.
-fn render_header(
-    frame: &mut Frame,
-    area: Rect,
-    cover: Option<&Cover>,
-    [name, details]: [Line<'static>; 2],
-) {
+fn render_header(frame: &mut Frame, area: Rect, cover: Option<&Cover>, card: &Card, accent: Color) {
     // Terminal cells are about twice as tall as wide: this keeps it square.
     let [cover_area, _, card_area] = Layout::horizontal([
         Constraint::Length(HEADER_HEIGHT * 2),
@@ -1051,7 +1050,8 @@ fn render_header(
     let [card_area] = Layout::vertical([Constraint::Length(CARD_HEIGHT)])
         .flex(Flex::Center)
         .areas(card_area);
-    frame.render_widget(Paragraph::new(vec![name, details]), card_area);
+    let lines = Rows::new(card_area, accent, None).card(card, false);
+    frame.render_widget(Paragraph::new(lines.to_vec()), card_area);
 }
 
 /// `lines`, scrolled just enough for the line before `selection_end` to
@@ -1062,43 +1062,165 @@ fn scrolled_to(lines: Vec<Line<'_>>, selection_end: usize, area: Rect) -> Paragr
 }
 
 fn heading(name: &'static str) -> Line<'static> {
-    Line::styled(format!("{CARD_MARGIN}{name}"), theme::dimmed())
+    Line::styled(
+        format!("{CARD_MARGIN}{}", name.to_lowercase()),
+        theme::heading(),
+    )
 }
 
 fn empty_section(kind: &str, searched: &str) -> Line<'static> {
-    Line::styled(
-        format!("{CARD_MARGIN}No {kind} match “{searched}”"),
-        theme::dimmed(),
-    )
+    notice("", format!("No {kind} match “{searched}”"), theme::dimmed())
+}
+
+/// The warning in red in the icon slot, the reason muted beside it.
+fn failure(message: String) -> Line<'static> {
+    Line::from(vec![
+        Span::raw(CARD_MARGIN),
+        Span::styled(icons::WARNING, Style::new().fg(theme::RED)),
+        Span::raw(" "),
+        Span::styled(message, theme::dimmed()),
+    ])
+}
+
+/// A line of a list that is not a card, aligned with the cards' names so
+/// that it reads as part of the list; `icon` sits in their icon slot.
+fn notice(icon: &'static str, text: String, style: Style) -> Line<'static> {
+    let icon = if icon.is_empty() { " " } else { icon };
+    Line::from(vec![
+        Span::raw(CARD_MARGIN),
+        Span::styled(icon, style),
+        Span::raw(" "),
+        Span::styled(text, style),
+    ])
 }
 
 pub(super) const CARD_HEIGHT: u16 = 2;
 
-/// Two lines: the name in bold, then the Artist, Album and duration dimmed.
-/// `selected`: the accent it is marked with when it is the selected one.
-pub(super) fn track_card(track: &Track, selected: Option<Color>) -> [Line<'static>; 2] {
+/// What a card shows, before it is fitted to the width of its list.
+pub(super) struct Card {
+    kind: Kind,
+    name: String,
+    /// Joined by `·`.
+    details: String,
+    playable: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Track(TrackId),
+    Artist,
+    Album,
+}
+
+/// How every list draws its cards, in the style of herdr's sidebar.
+#[derive(Clone, Copy)]
+pub(super) struct Rows {
+    width: usize,
+    /// Tints the selection and marks the Track now playing.
+    accent: Color,
+    playing: Option<TrackId>,
+}
+
+impl Rows {
+    /// Cards as wide as `area`.
+    pub(super) fn new(area: Rect, accent: Color, playing: Option<TrackId>) -> Self {
+        Self {
+            width: usize::from(area.width),
+            accent,
+            playing,
+        }
+    }
+
+    /// The icon and the name, then the details under the name. The
+    /// selected card is tinted across the whole width rather than marked,
+    /// and each line is cut to fit so that the card keeps its two lines.
+    pub(super) fn card(&self, card: &Card, selected: bool) -> [Line<'static>; 2] {
+        let icon = match card.kind {
+            Kind::Track(id) if self.playing == Some(id) => {
+                Span::styled(icons::PLAYING, Style::new().fg(self.accent))
+            }
+            Kind::Track(_) => Span::styled(icons::TRACK, theme::dimmed()),
+            Kind::Artist => Span::styled(icons::ARTIST, theme::dimmed()),
+            Kind::Album => Span::styled(icons::ALBUM, theme::dimmed()),
+        };
+        let name_style = match (card.playable, selected) {
+            (false, _) => theme::dimmed(),
+            (true, true) => theme::bright_bold(),
+            (true, false) => theme::soft(),
+        };
+        let room = self.width.saturating_sub(CARD_MARGIN.len() + 2);
+        let lines = [
+            Line::from(vec![
+                Span::raw(CARD_MARGIN),
+                icon,
+                Span::raw(" "),
+                Span::styled(truncate(&card.name, room), name_style),
+            ]),
+            Line::from(vec![
+                Span::raw(CARD_MARGIN),
+                Span::raw("  "),
+                Span::styled(truncate(&card.details, room), theme::dimmed()),
+            ]),
+        ];
+        let style = if selected {
+            Style::new().bg(theme::selection(self.accent))
+        } else {
+            Style::new()
+        };
+        lines.map(|mut line| {
+            let rest = self.width.saturating_sub(line.width());
+            line.push_span(Span::raw(" ".repeat(rest)));
+            line.style(style)
+        })
+    }
+}
+
+/// `text` cut to `width` cells, ending with `…` when it had to be cut.
+fn truncate(text: &str, width: usize) -> String {
+    if Span::raw(text).width() <= width {
+        return text.to_owned();
+    }
+    let mut cut = String::new();
+    for character in text.chars() {
+        cut.push(character);
+        if Span::raw(cut.as_str()).width() + 1 > width {
+            cut.pop();
+            break;
+        }
+    }
+    cut.push('…');
+    cut
+}
+
+/// The name, then the Artist, Album and duration.
+pub(super) fn track_card(track: &Track) -> Card {
     let details = format!(
         "{} · {} · {}",
         track.artist,
         track.album,
         format_duration(track.duration)
     );
-    card(track.title.clone(), details, selected, track.playable)
+    Card {
+        kind: Kind::Track(track.id),
+        name: track.title.clone(),
+        details,
+        playable: track.playable,
+    }
 }
 
 /// A Track within its Album: its number on the Album, and no Album name.
-fn album_track_card(number: usize, track: &Track, selected: Option<Color>) -> [Line<'static>; 2] {
+fn album_track_card(number: usize, track: &Track) -> Card {
     let details = format!("{} · {}", track.artist, format_duration(track.duration));
-    card(
-        format!("{number}. {}", track.title),
+    Card {
+        kind: Kind::Track(track.id),
+        name: format!("{number}. {}", track.title),
         details,
-        selected,
-        track.playable,
-    )
+        playable: track.playable,
+    }
 }
 
 /// The Artist, then the Track count and year of release when they are known.
-fn album_card(album: &Album, selected: Option<Color>) -> [Line<'static>; 2] {
+fn album_card(album: &Album) -> Card {
     let details = [
         Some(album.artist.clone()),
         album.track_count.map(|count| format!("{count} Tracks")),
@@ -1108,44 +1230,24 @@ fn album_card(album: &Album, selected: Option<Color>) -> [Line<'static>; 2] {
     .flatten()
     .collect::<Vec<_>>()
     .join(" · ");
-    card(album.title.clone(), details, selected, true)
+    Card {
+        kind: Kind::Album,
+        name: album.title.clone(),
+        details,
+        playable: true,
+    }
 }
 
-fn artist_card(artist: &Artist, selected: Option<Color>) -> [Line<'static>; 2] {
-    let details = format!("{} Albums", artist.album_count);
-    card(artist.name.clone(), details, selected, true)
-}
-
-/// A Track known not to play is dimmed whole.
-fn card(
-    name: String,
-    details: String,
-    selected: Option<Color>,
-    playable: bool,
-) -> [Line<'static>; 2] {
-    let (margin, name_style) = match selected {
-        Some(accent) => (
-            Span::styled(SELECTED_MARGIN, theme::title(accent)),
-            theme::title(accent),
-        ),
-        None => (Span::raw(CARD_MARGIN), theme::bold()),
-    };
-    let name_style = if playable {
-        name_style
-    } else {
-        theme::dimmed()
-    };
-    let style = selected.map_or_else(Style::new, |accent| {
-        Style::new().bg(theme::selection(accent))
-    });
-    [
-        Line::from(vec![margin.clone(), Span::styled(name, name_style)]).style(style),
-        Line::from(vec![margin, Span::styled(details, theme::dimmed())]).style(style),
-    ]
+fn artist_card(artist: &Artist) -> Card {
+    Card {
+        kind: Kind::Artist,
+        name: artist.name.clone(),
+        details: format!("{} Albums", artist.album_count),
+        playable: true,
+    }
 }
 
 pub(super) const CARD_MARGIN: &str = "  ";
-const SELECTED_MARGIN: &str = "▌ ";
 
 /// Name and details widths of the placeholder cards, uneven so that they
 /// read as text to come rather than as a bar.
