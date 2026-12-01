@@ -400,8 +400,10 @@ impl App {
     /// in the terminal.
     fn follow_media_commands(&mut self, now: Instant) {
         let commands = self.services.media_controls.take_commands();
-        // Nothing can play before signing in, as no key would do it.
-        if self.account.sign_in_screen_mut().is_some() {
+        // The desktop only offers to control a Track it was shown, so a
+        // command arriving with none is stale. Nothing plays before signing
+        // in either.
+        if self.current.is_none() || self.account.sign_in_screen_mut().is_some() {
             return;
         }
         for command in commands {

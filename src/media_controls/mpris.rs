@@ -68,10 +68,6 @@ impl Mpris {
             changes,
         })
     }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Shown> {
-        lock(&self.shown)
-    }
 }
 
 impl MediaControls for Mpris {
@@ -80,7 +76,7 @@ impl MediaControls for Mpris {
     }
 
     fn show(&mut self, state: &State, position: Position) {
-        *self.lock() = Shown {
+        *lock(&self.shown) = Shown {
             state: state.clone(),
             position,
         };
@@ -90,7 +86,7 @@ impl MediaControls for Mpris {
     }
 
     fn seeked(&mut self, position: Position) {
-        self.lock().position = position;
+        lock(&self.shown).position = position;
         // As in `show`.
         let _ = self.changes.send(Change::Seeked(position));
     }

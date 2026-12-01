@@ -11,6 +11,16 @@ use crate::mix::serve_track_and_mix;
 use crate::playing::{TRACK_ID, play_first_result, recorded_media_urls, serve_media, serve_track};
 use crate::support::{Harness, synthetic_media};
 
+/// How far into the Track each jump the desktop was told of landed.
+fn jumps(harness: &Harness) -> Vec<Duration> {
+    harness
+        .desktop()
+        .seeks()
+        .iter()
+        .map(|position| position.elapsed)
+        .collect()
+}
+
 /// Plays the first search result, with a Mix to follow it, and moves on to
 /// the Mix's first Track, Aerodynamic.
 fn play_into_a_mix(harness: &mut Harness) {
@@ -126,13 +136,7 @@ fn seeking_in_the_terminal_tells_the_media_controls_where_the_track_jumped_to() 
 
     harness.press(KeyCode::Right);
 
-    let jumps: Vec<Duration> = harness
-        .desktop()
-        .seeks()
-        .iter()
-        .map(|position| position.elapsed)
-        .collect();
-    assert_eq!(jumps, [Duration::from_secs(6)]);
+    assert_eq!(jumps(&harness), [Duration::from_secs(6)]);
 }
 
 #[test]
@@ -143,13 +147,7 @@ fn previous_restarting_the_track_tells_the_media_controls_it_jumped_back_to_the_
 
     harness.press(KeyCode::Char('p'));
 
-    let jumps: Vec<Duration> = harness
-        .desktop()
-        .seeks()
-        .iter()
-        .map(|position| position.elapsed)
-        .collect();
-    assert_eq!(jumps, [Duration::ZERO]);
+    assert_eq!(jumps(&harness), [Duration::ZERO]);
 }
 
 #[test]
@@ -181,4 +179,17 @@ fn before_anything_plays_the_media_controls_show_the_player_stopped_with_no_trac
             status: Status::Stopped,
         }
     );
+}
+
+#[test]
+fn with_no_track_started_the_media_controls_start_nothing() {
+    let mut harness = Harness::launch();
+
+    harness.send_media_command(Command::Next);
+    harness.send_media_command(Command::Previous);
+    harness.send_media_command(Command::PlayPause);
+
+    let (state, _) = harness.desktop().shown().expect("something was shown");
+    assert_eq!(state.track, None);
+    assert!(harness.audio().format().is_none());
 }
