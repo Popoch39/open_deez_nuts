@@ -1,5 +1,5 @@
-//! The Deezer layer and the player must never depend on the UI, so that a
-//! daemon can be split out later without a rewrite.
+//! The Deezer layer, the player and the Media Controls must never depend
+//! on the UI, so that a daemon can be split out later without a rewrite.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,4 +51,9 @@ fn the_player_does_not_depend_on_the_ui() {
 #[test]
 fn the_queue_does_not_depend_on_the_ui() {
     assert_independent_of_the_ui("queue");
+}
+
+#[test]
+fn the_media_controls_do_not_depend_on_the_ui() {
+    assert_independent_of_the_ui("media_controls");
 }

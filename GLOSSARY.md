@@ -54,3 +54,7 @@ A list of Tracks curated by a Deezer user. Not part of the product; named only t
 **Visualizer**:
 A live spectrum display of the audio the player itself is producing, not of the system's audio output.
 _Avoid_: Cava, equalizer, spectrum analyzer
+
+**Media Controls**:
+The desktop's own playback controls (keyboard media keys, the desktop's media widget, the lock screen) that pause, resume and skip Tracks without going back to the terminal, and show the Track being played.
+_Avoid_: MPRIS, media keys, remote

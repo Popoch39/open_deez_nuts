@@ -34,6 +34,7 @@ use crate::deezer::{
     LoadError, LoadedTrack, MediaDownload, Quality, RateLimited, ReportError, Session, SignInError,
     Track, TrackId,
 };
+use crate::media_controls::{self, Command, MediaControls, Position, ShownTrack};
 use crate::player::{PlayError, Player, Volume};
 use crate::queue::Queue;
 use crate::search_cap::{SearchCap, SearchTimesStore};
@@ -58,6 +59,7 @@ pub struct Services {
     /// How the terminal draws images: detected before the interface takes
     /// over the terminal.
     pub picker: Picker,
+    pub media_controls: Box<dyn MediaControls>,
 }
 
 /// Work finished in the background, waiting to be applied to the
@@ -226,6 +228,8 @@ pub struct App {
     /// Why the volume could not be read or saved, for the Listener.
     volume_problem: Option<String>,
     search_cap: SearchCap,
+    /// What the Media Controls were last shown.
+    shown: Option<media_controls::State>,
     quit: bool,
 }
 
@@ -293,6 +297,7 @@ impl App {
             in_flight_requests: 0,
             volume_problem,
             search_cap,
+            shown: None,
             quit: false,
         }
     }
@@ -391,6 +396,31 @@ impl App {
         }
     }
 
+    /// Acts on the desktop's Media Controls as on the keys that do the same
+    /// in the terminal.
+    fn follow_media_commands(&mut self, now: Instant) {
+        let commands = self.services.media_controls.take_commands();
+        // Nothing can play before signing in, as no key would do it.
+        if self.account.sign_in_screen_mut().is_some() {
+            return;
+        }
+        for command in commands {
+            let paused = self
+                .services
+                .player
+                .progress(now)
+                .map(|progress| progress.paused);
+            match command {
+                Command::PlayPause => self.services.player.toggle_pause(now),
+                Command::Play if paused == Some(true) => self.services.player.toggle_pause(now),
+                Command::Pause if paused == Some(false) => self.services.player.toggle_pause(now),
+                Command::Play | Command::Pause => {}
+                Command::Next => self.play_next(now),
+                Command::Previous => self.previous(now),
+            }
+        }
+    }
+
     fn search_context(&self) -> ListenContext {
         ListenContext::Search {
             query: self.search.searched().to_owned(),
@@ -470,8 +500,7 @@ impl App {
         }
         if elapsed.is_some_and(|elapsed| elapsed > RESTART_AFTER) || self.played.is_empty() {
             if elapsed.is_some() {
-                let result = self.services.player.seek(Duration::ZERO, now);
-                self.playback_failed(result, now);
+                self.jump_to(Duration::ZERO, now);
             }
             return;
         }
@@ -499,8 +528,20 @@ impl App {
             Direction::Backward => progress.elapsed.saturating_sub(SEEK_STEP),
             Direction::Forward => progress.elapsed + SEEK_STEP,
         };
+        self.jump_to(target, now);
+    }
+
+    /// Moves within the current Track. The Media Controls are told, since
+    /// they cannot tell a jump from playing on.
+    fn jump_to(&mut self, target: Duration, now: Instant) {
         let result = self.services.player.seek(target, now);
         self.playback_failed(result, now);
+        if let Some(progress) = self.services.player.progress(now) {
+            self.services.media_controls.seeked(Position {
+                elapsed: progress.elapsed,
+                at: now,
+            });
+        }
     }
 
     fn set_volume(&mut self, volume: Volume, now: Instant) {
@@ -599,6 +640,7 @@ impl App {
             }
         }
         let now = self.services.clock.now();
+        self.follow_media_commands(now);
         self.start_due_sign_in(now);
         self.start_due_renewal(now);
         self.start_due_load(now);
@@ -612,6 +654,40 @@ impl App {
         self.start_due_preview_cover(now);
         self.start_due_search(now);
         self.start_due_catalogue_requests(now);
+        self.show_on_media_controls(now);
+    }
+
+    fn show_on_media_controls(&mut self, now: Instant) {
+        let progress = self.services.player.progress(now);
+        let status = match progress {
+            None => media_controls::Status::Stopped,
+            Some(progress) if progress.paused => media_controls::Status::Paused,
+            Some(_) => media_controls::Status::Playing,
+        };
+        let state = media_controls::State {
+            track: self.current.as_ref().map(|current| ShownTrack {
+                id: current.track.id,
+                title: current.track.title.clone(),
+                artist: current.track.artist.clone(),
+                album: current.track.album.clone(),
+                duration: current.track.duration,
+                cover_url: current
+                    .track
+                    .cover
+                    .as_ref()
+                    .map(|cover| self.services.deezer.cover_url(cover)),
+            }),
+            status,
+        };
+        if self.shown.as_ref() == Some(&state) {
+            return;
+        }
+        let position = Position {
+            elapsed: progress.map_or(Duration::ZERO, |progress| progress.elapsed),
+            at: now,
+        };
+        self.services.media_controls.show(&state, position);
+        self.shown = Some(state);
     }
 
     fn start_due_search(&mut self, now: Instant) {

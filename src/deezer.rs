@@ -630,6 +630,11 @@ impl Deezer {
         self.images.cover(cover)
     }
 
+    /// Where Cover `cover` is on the CDN, for others to fetch.
+    pub fn cover_url(&self, cover: &CoverId) -> String {
+        self.images.url(cover)
+    }
+
     /// Takes `requests` slots at once, or none.
     fn take_request_slots(&self, requests: usize) -> Result<(), RateLimited> {
         self.rate_limiter

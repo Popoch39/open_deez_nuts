@@ -36,6 +36,9 @@ Queue runs out, a Mix picks up where it ended.
   towards rights-holder payouts.
 - **Keyboard only**, with the keys available at any moment listed at the
   bottom of the screen.
+- **Media Controls**: the desktop's media keys, media widget and lock screen
+  pause, resume and skip Tracks without going back to the terminal, and show
+  the Track being played (MPRIS, on Linux desktops with a session bus).
 
 ## Screenshots
 

@@ -18,14 +18,18 @@ impl ImageCdn {
         Self { http, base_url }
     }
 
+    pub fn url(&self, cover: &CoverId) -> String {
+        format!(
+            "{}/images/{}/{}/{COVER_SIZE}",
+            self.base_url, cover.folder, cover.name
+        )
+    }
+
     pub fn cover(
         &self,
         cover: &CoverId,
     ) -> impl Future<Output = Result<Vec<u8>, Error>> + Send + 'static {
-        let request = self.http.get(format!(
-            "{}/images/{}/{}/{COVER_SIZE}",
-            self.base_url, cover.folder, cover.name
-        ));
+        let request = self.http.get(self.url(cover));
         async move {
             let response = request.send().await?.error_for_status()?;
             Ok(response.bytes().await?.to_vec())
