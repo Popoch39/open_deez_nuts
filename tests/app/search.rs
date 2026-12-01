@@ -11,8 +11,11 @@ pub(crate) const TOKYO_NIGHT_COMMENT: Color = Color::Rgb(0x56, 0x5f, 0x89);
 /// The title of the search popup's border.
 const POPUP_TITLE: &str = "\u{f002} Search";
 
-/// What skeleton placeholders are drawn with.
-const SKELETON: &str = "▒▒▒▒";
+/// Braille frames of the spinner beside a heading still loading.
+const SPINNER: &str = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+
+/// Columns from the list's first one that placeholder cards may cover.
+pub(crate) const PLACEHOLDER_SPAN: u16 = 40;
 
 /// What marked the selected card before the selection became a tint.
 const OLD_SELECTION_MARKER: &str = "▌";
@@ -333,25 +336,268 @@ fn section_headings_are_lowercase() {
     }
 }
 
+/// The rows of the list as text, read from its first column, with the row
+/// each starts at.
+fn list_rows(harness: &Harness) -> Vec<(u16, String)> {
+    let (left, title_row) = list_origin(harness);
+    let (width, height) = harness.size();
+    (title_row + 1..height)
+        .map(|row| {
+            let text = (left..width)
+                .map(|x| harness.cell(x, row).symbol())
+                .collect();
+            (row, text)
+        })
+        .collect()
+}
+
+/// The row of the list heading `name`.
+pub(crate) fn heading_row(harness: &Harness, name: &str) -> u16 {
+    list_rows(harness)
+        .into_iter()
+        .find(|(_, text)| {
+            text.trim_start()
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        })
+        .map(|(row, _)| row)
+        .unwrap_or_else(|| panic!("no {name:?} heading:\n{}", harness.screen()))
+}
+
+/// The glyph beside heading `name` and its colour, if it is a frame of the
+/// loading spinner.
+pub(crate) fn spinner_beside(harness: &Harness, name: &str) -> Option<(String, Color)> {
+    let (left, _) = list_origin(harness);
+    let row = heading_row(harness, name);
+    let (_, text) = list_rows(harness)
+        .into_iter()
+        .find(|(at, _)| *at == row)
+        .expect("the heading's row");
+    let indent = text.chars().take_while(|&c| c == ' ').count();
+    let x = left + (indent + name.chars().count() + 1) as u16;
+    let cell = harness.cell(x, row);
+    SPINNER
+        .contains(cell.symbol())
+        .then(|| (cell.symbol().to_owned(), cell.fg))
+}
+
+/// The rows of the placeholder cards under heading `name`: rows with no
+/// text but a tint other than the panel's.
+pub(crate) fn placeholder_rows(harness: &Harness, name: &str) -> Vec<u16> {
+    let (left, title_row) = list_origin(harness);
+    let panel = harness.cell(left, title_row).bg;
+    let heading = heading_row(harness, name);
+    list_rows(harness)
+        .into_iter()
+        .skip_while(|(row, _)| *row <= heading)
+        .take_while(|(row, text)| {
+            text.trim().is_empty()
+                && (left..left + PLACEHOLDER_SPAN).any(|x| harness.cell(x, *row).bg != panel)
+        })
+        .map(|(row, _)| row)
+        .collect()
+}
+
+pub(crate) fn placeholder_cards(harness: &Harness, name: &str) -> usize {
+    let rows = placeholder_rows(harness, name);
+    assert_eq!(rows.len() % 2, 0, "{rows:?}\n{}", harness.screen());
+    rows.len() / 2
+}
+
+/// The shimmer's tint, the brightest of the placeholders under
+/// `headings`, and the columns it is at.
+pub(crate) fn shimmer(harness: &Harness, headings: &[&str]) -> (Color, Vec<u16>) {
+    let (left, title_row) = list_origin(harness);
+    let panel = harness.cell(left, title_row).bg;
+    let cells: Vec<_> = headings
+        .iter()
+        .flat_map(|name| placeholder_rows(harness, name))
+        .flat_map(|row| (left..left + PLACEHOLDER_SPAN).map(move |x| (x, row)))
+        .filter(|&(x, y)| harness.cell(x, y).bg != panel)
+        .collect();
+    let tint = cells
+        .iter()
+        .map(|&(x, y)| harness.cell(x, y).bg)
+        .max_by(|a, b| luminance(*a).total_cmp(&luminance(*b)))
+        .unwrap_or_else(|| panic!("no placeholder is drawn:\n{}", harness.screen()));
+    let mut columns: Vec<u16> = cells
+        .into_iter()
+        .filter(|&(x, y)| harness.cell(x, y).bg == tint)
+        .map(|(x, _)| x)
+        .collect();
+    columns.sort_unstable();
+    columns.dedup();
+    (tint, columns)
+}
+
+/// Whether any cell of the popup is painted with `tint`.
+pub(crate) fn popup_shows(harness: &Harness, tint: Color) -> bool {
+    let (width, height) = harness.size();
+    (0..height).any(|y| (0..width).any(|x| harness.cell(x, y).bg == tint))
+}
+
+/// A search for "daft punk" whose Artists and Albums are held back.
+fn search_with_artists_and_albums_held(harness: &mut Harness) {
+    let deezer = harness.deezer();
+    deezer.hold(Upstream::PublicApi, "GET", "/search/artist?q=daft+punk");
+    deezer.hold(Upstream::PublicApi, "GET", "/search/album?q=daft+punk");
+    type_text(harness, "daft punk");
+    harness.advance(PAUSE);
+}
+
 #[test]
-fn skeleton_cards_stand_in_for_the_results_while_they_load() {
-    let mut harness = launch_with_search_fixtures();
+fn the_three_headings_show_while_a_search_is_pending_and_keep_their_rows_once_the_tracks_arrive() {
+    let mut harness = launch_with_every_kind_of_result();
+    harness
+        .deezer()
+        .hold(Upstream::PublicApi, "GET", "/search/track?q=daft+punk");
+
+    search_with_artists_and_albums_held(&mut harness);
+    let pending = ["tracks", "artists", "albums"].map(|name| heading_row(&harness, name));
+    // At this height one Track fits above the other two sections: as many
+    // as this search finds.
+    assert_eq!(
+        placeholder_cards(&harness, "tracks"),
+        1,
+        "{}",
+        harness.screen()
+    );
+
+    harness
+        .deezer()
+        .release(Upstream::PublicApi, "GET", "/search/track?q=daft+punk");
+    harness.advance(Duration::from_millis(10));
+
+    let screen = harness.screen();
+    assert!(screen.contains("One More Time"), "{screen}");
+    let arrived = ["tracks", "artists", "albums"].map(|name| heading_row(&harness, name));
+    assert_eq!(arrived, pending, "{screen}");
+}
+
+#[test]
+fn the_tracks_placeholders_fill_the_height_and_artists_and_albums_show_three_each() {
+    let mut harness = Harness::launch_with_size(100, 50);
     harness
         .deezer()
         .hold(Upstream::PublicApi, "GET", "/search/track?q=daft");
 
     type_text(&mut harness, "daft");
     harness.advance(PAUSE);
-    let screen = harness.screen();
-    assert!(screen.contains(SKELETON), "{screen}");
 
+    let screen = harness.screen();
+    assert_eq!(placeholder_cards(&harness, "artists"), 3, "{screen}");
+    assert_eq!(placeholder_cards(&harness, "albums"), 3, "{screen}");
+    assert!(placeholder_cards(&harness, "tracks") > 3, "{screen}");
+    // The list ends where the panel's bottom margin starts: one row above
+    // the last row painted with the panel tint.
+    let (left, title_row) = list_origin(&harness);
+    let panel = harness.cell(left, title_row).bg;
+    let last_list_row = (title_row..harness.size().1)
+        .take_while(|&row| harness.cell(left - 1, row).bg == panel)
+        .last()
+        .expect("the popup's rows")
+        - 1;
+    let last_placeholder = *placeholder_rows(&harness, "albums")
+        .last()
+        .expect("albums placeholders");
+    assert!(
+        last_list_row - last_placeholder < 2,
+        "room for another card is left:\n{screen}"
+    );
+}
+
+#[test]
+fn when_the_tracks_arrive_only_their_placeholders_are_replaced() {
+    let mut harness = launch_with_every_kind_of_result();
+
+    search_with_artists_and_albums_held(&mut harness);
+
+    let screen = harness.screen();
+    assert!(screen.contains("One More Time"), "{screen}");
+    assert_eq!(
+        placeholder_rows(&harness, "tracks"),
+        Vec::<u16>::new(),
+        "{screen}"
+    );
+    assert_eq!(placeholder_cards(&harness, "artists"), 3, "{screen}");
+    assert_eq!(placeholder_cards(&harness, "albums"), 3, "{screen}");
+}
+
+#[test]
+fn a_spinner_turns_beside_each_loading_heading() {
+    let mut harness = launch_with_every_kind_of_result();
     harness
         .deezer()
-        .release(Upstream::PublicApi, "GET", "/search/track?q=daft");
-    harness.advance(PAUSE);
+        .hold(Upstream::PublicApi, "GET", "/search/track?q=daft+punk");
+    search_with_artists_and_albums_held(&mut harness);
+    let (left, title_row) = list_origin(&harness);
+    let accent = harness.cell(left, title_row).fg;
+
+    let before = ["tracks", "artists", "albums"].map(|name| spinner_beside(&harness, name));
+    harness.advance(Duration::from_millis(100));
+    let after = ["tracks", "artists", "albums"].map(|name| spinner_beside(&harness, name));
+
     let screen = harness.screen();
-    assert!(!screen.contains(SKELETON), "{screen}");
-    assert!(screen.contains("Around the World"), "{screen}");
+    for (before, after) in before.into_iter().zip(after) {
+        let (before, color) = before.unwrap_or_else(|| panic!("no spinner:\n{screen}"));
+        let (after, _) = after.unwrap_or_else(|| panic!("no spinner:\n{screen}"));
+        assert_ne!(before, after, "{screen}");
+        assert_eq!(color, accent, "{screen}");
+    }
+}
+
+#[test]
+fn a_spinner_is_gone_once_its_section_has_loaded() {
+    let mut harness = launch_with_every_kind_of_result();
+
+    search_with_artists_and_albums_held(&mut harness);
+
+    let screen = harness.screen();
+    assert_eq!(spinner_beside(&harness, "tracks"), None, "{screen}");
+    assert!(spinner_beside(&harness, "artists").is_some(), "{screen}");
+}
+
+#[test]
+fn a_spinner_is_gone_once_its_section_is_empty_or_failed() {
+    // No Artists or Albums are served for "zzzz": they fail.
+    let mut harness = launch_with_search_fixtures();
+
+    type_text(&mut harness, "zzzz");
+    harness.advance(PAUSE);
+
+    let screen = harness.screen();
+    assert!(screen.contains("No Tracks match"), "{screen}");
+    assert!(screen.contains("Artists could not be found"), "{screen}");
+    for name in ["tracks", "artists", "albums"] {
+        assert_eq!(spinner_beside(&harness, name), None, "{screen}");
+    }
+}
+
+#[test]
+fn a_shimmer_sweeps_across_the_placeholders_until_nothing_loads() {
+    let mut harness = launch_with_every_kind_of_result();
+    let deezer = harness.deezer();
+    deezer.hold(Upstream::PublicApi, "GET", "/search/track?q=daft+punk");
+    search_with_artists_and_albums_held(&mut harness);
+    let sections = ["tracks", "artists", "albums"];
+
+    let (tint, before) = shimmer(&harness, &sections);
+    harness.advance(Duration::from_millis(250));
+    let (_, after) = shimmer(&harness, &sections);
+    assert_ne!(before, after, "{}", harness.screen());
+
+    let deezer = harness.deezer();
+    for target in [
+        "/search/track?q=daft+punk",
+        "/search/artist?q=daft+punk",
+        "/search/album?q=daft+punk",
+    ] {
+        deezer.release(Upstream::PublicApi, "GET", target);
+    }
+    harness.advance(Duration::from_millis(10));
+    let screen = harness.screen();
+    assert!(screen.contains("Random Access Memories"), "{screen}");
+    assert!(!popup_shows(&harness, tint), "{screen}");
 }
 
 /// Serves the Artists and Albums matching "daft punk" besides its Tracks.
@@ -526,8 +772,11 @@ fn searches_beyond_the_rate_limit_wait_for_their_turn() {
         harness.advance(typing_pause);
     }
     assert_eq!(search_targets(&harness).len(), 10);
-    let screen = harness.screen();
-    assert!(screen.contains(SKELETON), "{screen}");
+    assert!(
+        spinner_beside(&harness, "tracks").is_some(),
+        "{}",
+        harness.screen()
+    );
 
     harness.advance(Duration::from_secs(6));
     let targets = search_targets(&harness);

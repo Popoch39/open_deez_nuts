@@ -8,6 +8,7 @@ use ratatui::style::{Color, Modifier};
 
 use crate::listens::{accept_listens, listens};
 use crate::mix::{MIX_CALL, RECORDED_MIX, next_line, serve_media_of, starts_with_samples_of};
+use crate::search::{placeholder_cards, popup_shows, shimmer, spinner_beside};
 use crate::support::{Harness, Upstream};
 use crate::visual_language::assert_footer_keys_are_badges;
 
@@ -369,4 +370,38 @@ fn a_top_track_played_from_an_artist_is_reported_as_played_from_their_top_tracks
     assert_eq!(listens[0]["media"]["id"], INSTANT_CRUSH.to_string());
     assert_eq!(listens[0]["ctxt"]["t"], "artist_top");
     assert_eq!(listens[0]["ctxt"]["id"], "27");
+}
+
+#[test]
+fn an_artists_lists_load_with_the_same_placeholders_shimmer_and_spinners_as_the_search() {
+    let mut harness = Harness::launch();
+    serve_search(&harness);
+    let deezer = harness.deezer();
+    deezer.hold(Upstream::PublicApi, "GET", TOP_TRACKS_CALL);
+    deezer.hold(Upstream::PublicApi, "GET", ARTIST_ALBUMS_CALL);
+
+    open_daft_punk(&mut harness);
+    harness.advance(Duration::from_millis(10));
+
+    let screen = harness.screen();
+    assert!(placeholder_cards(&harness, "top tracks") >= 1, "{screen}");
+    assert_eq!(placeholder_cards(&harness, "albums"), 3, "{screen}");
+    let spinners = ["top tracks", "albums"].map(|name| spinner_beside(&harness, name));
+    assert!(spinners.iter().all(Option::is_some), "{screen}");
+    let (tint, before) = shimmer(&harness, &["top tracks", "albums"]);
+    harness.advance(Duration::from_millis(250));
+    let (_, after) = shimmer(&harness, &["top tracks", "albums"]);
+    assert_ne!(before, after, "{}", harness.screen());
+
+    let deezer = harness.deezer();
+    deezer.release(Upstream::PublicApi, "GET", TOP_TRACKS_CALL);
+    deezer.release(Upstream::PublicApi, "GET", ARTIST_ALBUMS_CALL);
+    harness.advance(Duration::from_millis(10));
+
+    let screen = harness.screen();
+    assert!(screen.contains("Instant Crush"), "{screen}");
+    assert!(screen.contains("Discovery"), "{screen}");
+    assert_eq!(spinner_beside(&harness, "top tracks"), None, "{screen}");
+    assert_eq!(spinner_beside(&harness, "albums"), None, "{screen}");
+    assert!(!popup_shows(&harness, tint), "{screen}");
 }

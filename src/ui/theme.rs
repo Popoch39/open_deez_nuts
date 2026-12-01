@@ -65,6 +65,17 @@ pub fn selection(accent: Color) -> Color {
     blend(BACKGROUND, accent, 0.22)
 }
 
+/// The bars of a placeholder card: between the panel and the selection.
+pub fn placeholder(accent: Color) -> Color {
+    blend(BACKGROUND, accent, 0.15)
+}
+
+/// The band sweeping across placeholders while they load: a faint shade
+/// of the accent, brighter than the bars it passes over.
+pub fn shimmer(accent: Color) -> Color {
+    blend(BACKGROUND, accent, 0.28)
+}
+
 /// Behind a key in the footer.
 pub fn badge(accent: Color) -> Color {
     blend(BACKGROUND, accent, 0.32)
