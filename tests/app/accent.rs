@@ -10,6 +10,7 @@ use crate::cover::{
     AERODYNAMIC_PICTURE, BLUE, PICTURE, RED, cover_of, serve_cover, serve_search_with_cover,
 };
 use crate::mix::serve_track_and_mix;
+use crate::playback_screen::KNOB;
 use crate::playing::{
     PAUSE, TRACK_SECONDS, play_first_result, recorded_media_urls, serve_media, serve_track,
 };
@@ -17,8 +18,6 @@ use crate::support::Harness;
 use crate::visualizer::{BAR_GLYPHS, noise};
 
 const TOKYO_NIGHT_BLUE: Color = Color::Rgb(0x7a, 0xa2, 0xf7);
-/// What the elapsed part of the progress bar is drawn with.
-const PROGRESS: &str = "━";
 /// What marks the selected result.
 const SELECTION: &str = "▌";
 
@@ -67,7 +66,7 @@ fn the_visualizer_and_the_progress_bar_take_the_accent_of_the_cover() {
 
     let accent = accent_of_cover(RED);
     assert_ne!(accent, TOKYO_NIGHT_BLUE);
-    assert_drawn_in(&harness, &[PROGRESS], accent);
+    assert_drawn_in(&harness, &[KNOB], accent);
     let bars = bar_glyphs();
     let bars: Vec<&str> = bars.iter().map(String::as_str).collect();
     assert_drawn_in(&harness, &bars, accent);
@@ -107,7 +106,7 @@ fn the_accent_is_the_default_blue_when_the_track_names_no_cover() {
 
     harness.advance(Duration::from_secs(1));
 
-    assert_drawn_in(&harness, &[PROGRESS], TOKYO_NIGHT_BLUE);
+    assert_drawn_in(&harness, &[KNOB], TOKYO_NIGHT_BLUE);
 }
 
 #[test]
@@ -119,7 +118,7 @@ fn the_accent_is_the_default_blue_while_the_cover_cannot_be_had() {
 
     harness.advance(Duration::from_secs(1));
 
-    assert_drawn_in(&harness, &[PROGRESS], TOKYO_NIGHT_BLUE);
+    assert_drawn_in(&harness, &[KNOB], TOKYO_NIGHT_BLUE);
 }
 
 #[test]
@@ -131,7 +130,7 @@ fn the_accent_changes_with_the_track() {
     serve_cover(&harness, AERODYNAMIC_PICTURE, BLUE);
     play_first_result(&mut harness);
     harness.advance(Duration::from_secs(1));
-    assert_drawn_in(&harness, &[PROGRESS], accent_of_cover(RED));
+    assert_drawn_in(&harness, &[KNOB], accent_of_cover(RED));
 
     harness.advance(Duration::from_secs(TRACK_SECONDS as u64));
     let screen = harness.screen();
