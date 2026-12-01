@@ -20,7 +20,7 @@ use super::{footer, theme};
 use crate::arl_store::ArlStore;
 use crate::clock::Clock;
 use crate::deezer::{
-    self, Arl, ConfiguredKey, CoverId, Deezer, KeyError, Listen, ListenContext, LoadError,
+    self, Album, Arl, ConfiguredKey, CoverId, Deezer, KeyError, Listen, ListenContext, LoadError,
     LoadedTrack, Quality, Session, SignInError, Track,
 };
 use crate::player::{PlayError, Player, Volume};
@@ -51,6 +51,8 @@ pub struct Services {
 /// interface.
 enum Completion {
     Search(SearchId, Result<Vec<Track>, deezer::Error>),
+    AlbumSearch(SearchId, Result<Vec<Album>, deezer::Error>),
+    AlbumTracks(u64, Result<Vec<Track>, deezer::Error>),
     SignIn(Result<Session, SignInError>),
     Renewal(Result<Session, SignInError>),
     TrackLoaded(LoadId, Result<LoadedTrack, LoadError>),
@@ -334,10 +336,16 @@ impl App {
             match self.search.handle_key(key, now) {
                 KeyOutcome::Handled => return,
                 KeyOutcome::Play(track) => {
-                    let context = ListenContext::Search {
-                        query: self.search.searched().to_owned(),
+                    let context = self.search_context();
+                    self.start_queue(Queue::single(track.clone()), track, context, now);
+                    return;
+                }
+                KeyOutcome::PlayAlbum { tracks, start } => {
+                    let Some(track) = tracks.get(start).cloned() else {
+                        return;
                     };
-                    self.start_alone(track, context, now);
+                    let context = self.search_context();
+                    self.start_queue(Queue::album(tracks, start), track, context, now);
                     return;
                 }
                 KeyOutcome::Ignored => {}
@@ -375,10 +383,18 @@ impl App {
         }
     }
 
-    /// Plays `track` on its own, in place of whatever was playing and
+    /// Albums are reached through the search, so their Tracks are reported
+    /// as played from it.
+    fn search_context(&self) -> ListenContext {
+        ListenContext::Search {
+            query: self.search.searched().to_owned(),
+        }
+    }
+
+    /// Plays `track`, then `queue`, in place of whatever was playing and
     /// queued.
-    fn start_alone(&mut self, track: Track, context: ListenContext, now: Instant) {
-        self.queue = Some(Queue::single(track.clone()));
+    fn start_queue(&mut self, queue: Queue, track: Track, context: ListenContext, now: Instant) {
+        self.queue = Some(queue);
         self.queue_id = QueueId(self.queue_id.0 + 1);
         self.queue_context = Some(context.clone());
         self.prefetch = None;
@@ -421,8 +437,10 @@ impl App {
     }
 
     /// Restarts the current Track once it has played for a while, or when
-    /// nothing was played before it; otherwise steps back to the Track
-    /// played before it, keeping the current one up next.
+    /// nothing comes before it; otherwise steps back to the Track before it,
+    /// keeping the current one up next. The Track before is the preceding
+    /// one of the Queue's source when it has an order of its own, played or
+    /// not, else the one played before.
     fn previous(&mut self, now: Instant) {
         let elapsed = self
             .current
@@ -430,6 +448,24 @@ impl App {
             .filter(|current| matches!(current.status, Status::Playing))
             .and_then(|_| self.services.player.progress(now))
             .map(|progress| progress.elapsed);
+        if !elapsed.is_some_and(|elapsed| elapsed > RESTART_AFTER)
+            && let Some(current) = &self.current
+            && let Some(preceding) = self
+                .queue
+                .as_ref()
+                .and_then(|queue| queue.preceding(current.track.id))
+        {
+            let (track, context) = (preceding.clone(), current.context.clone());
+            if self
+                .played
+                .last()
+                .is_some_and(|played| played.track.id == track.id)
+            {
+                self.played.pop();
+            }
+            self.step_back(track, context, now);
+            return;
+        }
         if elapsed.is_some_and(|elapsed| elapsed > RESTART_AFTER) || self.played.is_empty() {
             if elapsed.is_some() {
                 let result = self.services.player.seek(Duration::ZERO, now);
@@ -440,6 +476,11 @@ impl App {
         let Some(Played { track, context }) = self.played.pop() else {
             return;
         };
+        self.step_back(track, context, now);
+    }
+
+    /// Plays `track` in place of the current Track, which comes next.
+    fn step_back(&mut self, track: Track, context: ListenContext, now: Instant) {
         self.services.player.stop(now);
         self.listen_ended(Some(track.id));
         if let (Some(current), Some(queue)) = (self.current.take(), &mut self.queue) {
@@ -522,6 +563,10 @@ impl App {
             self.in_flight_requests -= 1;
             match completion {
                 Completion::Search(search, result) => self.search_finished(search, result),
+                Completion::AlbumSearch(search, result) => {
+                    self.album_search_finished(search, result);
+                }
+                Completion::AlbumTracks(album, result) => self.search.receive_album(album, result),
                 Completion::SignIn(verdict) => self.sign_in_finished(verdict),
                 Completion::Renewal(verdict) => self.renewal_finished(verdict),
                 Completion::TrackLoaded(load, loaded) => self.track_loaded(load, loaded),
@@ -556,6 +601,50 @@ impl App {
                     Err(limited) => self.search.search_postponed(now + limited.retry_after),
                 }
             }
+        }
+        if let Some(query) = self.search.due_album_search(now) {
+            if let Some(retry_at) = self.offline_until(now) {
+                self.search.album_search_postponed(retry_at);
+            } else {
+                match self.services.deezer.search_albums(query) {
+                    Ok(request) => {
+                        let search = self.search.album_search_sent();
+                        self.spawn(async move { Completion::AlbumSearch(search, request.await) });
+                    }
+                    Err(limited) => self
+                        .search
+                        .album_search_postponed(now + limited.retry_after),
+                }
+            }
+        }
+        if let Some(album) = self.search.due_album(now) {
+            if let Some(retry_at) = self.offline_until(now) {
+                self.search.album_postponed(retry_at);
+            } else {
+                match self.services.deezer.album_tracks(album) {
+                    Ok(request) => {
+                        self.search.album_sent();
+                        self.spawn(async move { Completion::AlbumTracks(album, request.await) });
+                    }
+                    Err(limited) => self.search.album_postponed(now + limited.retry_after),
+                }
+            }
+        }
+    }
+
+    fn album_search_finished(
+        &mut self,
+        search: SearchId,
+        result: Result<Vec<Album>, deezer::Error>,
+    ) {
+        if let Err(deezer::Error::Unreachable(_)) = result {
+            let retry_at = self.network_lost(self.services.clock.now());
+            if self.search.is_latest(search) {
+                self.search.album_search_postponed(retry_at);
+            }
+        } else {
+            self.connection = Connection::Online;
+            self.search.receive_albums(search, result);
         }
     }
 

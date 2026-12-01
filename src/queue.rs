@@ -14,6 +14,8 @@ const MIX_LOW_WATER: usize = 10;
 pub enum Source {
     /// One Track, started on its own: nothing follows it.
     Track(Track),
+    /// An Album, started from one of its Tracks: the Tracks after it follow.
+    Album { tracks: Vec<Track> },
     /// A Mix seeded by `seed`.
     Mix { seed: Track },
 }
@@ -34,6 +36,16 @@ impl Queue {
             seen: HashSet::from([track.id]),
             source: Source::Track(track),
             upcoming: VecDeque::new(),
+        }
+    }
+
+    /// Album `tracks` from the one at `start` onward, that Track itself
+    /// excepted since it is the one to play now.
+    pub fn album(tracks: Vec<Track>, start: usize) -> Self {
+        Self {
+            seen: tracks.iter().map(|track| track.id).collect(),
+            upcoming: tracks.iter().skip(start + 1).cloned().collect(),
+            source: Source::Album { tracks },
         }
     }
 
@@ -62,12 +74,22 @@ impl Queue {
         self.upcoming.push_front(track);
     }
 
+    /// The Track that comes before Track `track_id` in the source's own
+    /// order, when the source has one.
+    pub fn preceding(&self, track_id: u64) -> Option<&Track> {
+        let Source::Album { tracks } = &self.source else {
+            return None;
+        };
+        let position = tracks.iter().position(|track| track.id == track_id)?;
+        tracks.get(position.checked_sub(1)?)
+    }
+
     /// Whether a Mix should be fetched now: a Mix running low is extended,
     /// and any other Queue that has run out is replaced by one.
     pub fn wants_mix(&self) -> bool {
         match self.source {
             Source::Mix { .. } => self.upcoming.len() < MIX_LOW_WATER,
-            Source::Track(_) => self.upcoming.is_empty(),
+            Source::Track(_) | Source::Album { .. } => self.upcoming.is_empty(),
         }
     }
 

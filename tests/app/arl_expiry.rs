@@ -144,6 +144,9 @@ fn the_fresh_arl_replaces_the_stored_one() {
 
     harness.paste(FRESH_ARL);
     harness.press(KeyCode::Enter);
+    // The search, the Track and its Mix used up the rate limit: the check
+    // of the fresh ARL waits for its turn.
+    harness.advance(RATE_LIMIT_WINDOW);
 
     assert_eq!(
         std::fs::read_to_string(harness.arl_path()).expect("stored ARL"),

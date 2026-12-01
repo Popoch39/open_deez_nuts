@@ -83,6 +83,14 @@ impl CoverId {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Album {
+    pub id: u64,
+    pub title: String,
+    pub artist: String,
+    pub track_count: u32,
+}
+
 #[derive(Debug)]
 pub enum Error {
     /// Deezer could not be reached: the network is down, or the connection
@@ -322,6 +330,24 @@ impl Deezer {
     ) -> Result<impl Future<Output = Result<Vec<Track>, Error>> + Send + 'static, RateLimited> {
         self.take_request_slots(1)?;
         Ok(self.public_api.search_tracks(query))
+    }
+
+    /// Searches the catalogue for Albums.
+    pub fn search_albums(
+        &self,
+        query: &str,
+    ) -> Result<impl Future<Output = Result<Vec<Album>, Error>> + Send + 'static, RateLimited> {
+        self.take_request_slots(1)?;
+        Ok(self.public_api.search_albums(query))
+    }
+
+    /// The Tracks of Album `album_id`, in order.
+    pub fn album_tracks(
+        &self,
+        album_id: u64,
+    ) -> Result<impl Future<Output = Result<Vec<Track>, Error>> + Send + 'static, RateLimited> {
+        self.take_request_slots(1)?;
+        Ok(self.public_api.album_tracks(album_id))
     }
 
     /// Checks with Deezer that `arl` belongs to an account on a paid offer.

@@ -69,12 +69,15 @@ fn selected_track(harness: &Harness) -> String {
     card.split('│').next().unwrap_or_default().trim().to_owned()
 }
 
+/// The Track searches sent; each one goes with an Album search for the
+/// same query.
 fn search_targets(harness: &Harness) -> Vec<String> {
     harness
         .deezer()
         .requests(Upstream::PublicApi)
         .into_iter()
         .map(|request| request.target)
+        .filter(|target| target.starts_with("/search/track"))
         .collect()
 }
 

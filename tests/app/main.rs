@@ -4,6 +4,7 @@
 
 mod support;
 
+mod album;
 mod arl_expiry;
 mod cover;
 mod harness;

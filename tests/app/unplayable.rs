@@ -10,10 +10,11 @@ use crate::mix::{
     serve_media_of, starts_with_samples_of,
 };
 use crate::playing::{
-    LIST_DATA_CALL, MEDIA_URL_CALL, PAUSE, SEARCH_TITLE, TRACK_ID, play_first_result, serve_track,
+    LIST_DATA_CALL, MEDIA_URL_CALL, PAUSE, SEARCH_TITLE, TRACK_ID, play_first_result,
+    recorded_media_urls, serve_media, serve_track,
 };
 use crate::search::{TOKYO_NIGHT_COMMENT, position_of};
-use crate::support::{Harness, Upstream, read_fixture};
+use crate::support::{Harness, Upstream, read_fixture, synthetic_media};
 
 /// What the media service answers for a Track it will not serve.
 const REFUSED_MEDIA: &str = "media/get_url_error_invalid_track_token.json";
@@ -96,10 +97,21 @@ fn wait_for_held_requests(harness: &mut Harness) {
 #[test]
 fn an_unplayable_track_in_the_queue_is_skipped_with_a_notice_naming_it() {
     let mut harness = Harness::launch();
-    serve_track_and_recorded_mix(&harness);
+    // Long enough to still play once the rate limit has room again.
+    serve_media(
+        &harness,
+        &recorded_media_urls(),
+        synthetic_media(TRACK_ID, 20),
+    );
+    harness
+        .deezer()
+        .serve(Upstream::PrivateApi, "POST", MIX_CALL, RECORDED_MIX);
     serve_unplayable(&harness, AERODYNAMIC);
     let around_the_world = serve_media_of(&harness, AROUND_THE_WORLD);
     play_first_result(&mut harness);
+    // The search, the Track, its Mix and the failed prefetch used up the
+    // rate limit: let Around the World load as soon as it is next.
+    harness.advance(RATE_LIMIT_WINDOW);
 
     harness.press(KeyCode::Char('n'));
 
