@@ -609,7 +609,7 @@ impl App {
         self.start_due_prefetch(now);
         self.start_due_listens(now);
         self.follow_cover();
-        self.start_due_header_cover();
+        self.start_due_preview_cover();
         self.start_due_search(now);
         self.start_due_catalogue_requests(now);
     }
@@ -720,20 +720,20 @@ impl App {
 
     fn cover_arrived(&mut self, id: &CoverId, image: Option<image::DynamicImage>) {
         self.search
-            .header_cover_arrived(id, image.as_ref(), &self.services.picker);
+            .preview_cover_arrived(id, image.as_ref(), &self.services.picker);
         if let Some(cover) = self.cover.as_mut().filter(|cover| cover.id() == id) {
             cover.arrived(image, &self.services.picker);
         }
     }
 
-    /// Fetches the Cover of the opened Artist or Album header, if one is
-    /// due. Like the playing Track's Cover, it is not rate-limited.
-    fn start_due_header_cover(&mut self) {
-        let Some(id) = self.search.due_header_cover().cloned() else {
+    /// Fetches the Cover or Picture the search popup's preview is to show,
+    /// if one is due. Like the playing Track's Cover, it is not
+    /// rate-limited.
+    fn start_due_preview_cover(&mut self) {
+        let Some(id) = self.search.preview_cover_to_fetch() else {
             return;
         };
         let request = self.services.deezer.cover(&id);
-        self.search.header_cover_sent();
         self.spawn(async move {
             let image = request
                 .await

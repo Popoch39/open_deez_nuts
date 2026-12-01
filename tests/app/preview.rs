@@ -1,5 +1,7 @@
-//! Covers in the headers of the Album and Artist screens. The harness draws
-//! them as the half-block mosaic, so each cell carries the image's colours.
+//! The preview panel beside the search results and the lists of opened
+//! Artists and Albums, with the selected entry's Cover or Picture. The
+//! harness draws images as the half-block mosaic, so each cell carries the
+//! image's colours.
 
 use std::time::Duration;
 
@@ -10,11 +12,18 @@ use crate::support::{Harness, Upstream, read_fixture};
 
 /// What the Cover of the Album "Discovery" is called on Deezer's image CDN.
 const DISCOVERY_COVER: &str = "d15c0e77d15c0e77d15c0e77d15c0e77";
+/// What the Cover of the Album of the Track "One More Time" is called there.
+const ONE_MORE_TIME_COVER: &str = "0a0e0a0e0a0e0a0e0a0e0a0e0a0e0a0e";
 /// What the picture of the Artist "Daft Punk" is called there, as recorded.
 const DAFT_PUNK_PICTURE: &str = "638e69b9caaf9f9f3f8826febea7b543";
 const DISCOVERY_CALL: &str = "/album/302127";
-/// Fewer cells than a header image covers, more than any text paints.
+/// Fewer cells than a preview image covers, more than any text paints.
 const DRAWN: usize = 20;
+/// Wide enough for the preview panel beside the list.
+const WIDE: (u16, u16) = (120, 30);
+/// Too narrow for it: the list takes the whole width.
+const NARROW: (u16, u16) = (80, 30);
+const GREEN: [u8; 3] = [30, 200, 60];
 /// Long enough for any search pause to be over.
 const PAUSE: Duration = Duration::from_secs(1);
 
@@ -48,15 +57,16 @@ fn serve_changed(
     );
 }
 
-/// A search for "daft punk" finds one Track, the Artist "Daft Punk" first,
-/// then Albums, "Discovery" second. Every Album names its Cover and every
-/// Artist their picture, the Discovery and Daft Punk ones as given.
+/// A search for "daft punk" finds one Track, "One More Time", the Artist
+/// "Daft Punk" first, then Albums, "Discovery" second. Every Album names its
+/// Cover and every Artist their picture, the Discovery and Daft Punk ones as
+/// given.
 fn serve_search(harness: &Harness, discovery_cover: &'static str, daft_punk_picture: &'static str) {
     serve_changed(
         harness,
         "/search/track?q=daft+punk",
         "public_api/search_track.json",
-        |track| track["album"]["md5_image"] = format!("{:0>32}", track["id"]).into(),
+        |track| track["album"]["md5_image"] = ONE_MORE_TIME_COVER.into(),
     );
     let album_cover = move |album: &mut serde_json::Value| {
         album["md5_image"] = if album["id"] == 302127 {
@@ -175,40 +185,218 @@ fn shows_placeholder(harness: &Harness) -> bool {
     (top + 1..height).any(|y| (left..=right).any(|x| harness.cell(x, y).symbol() == PLACEHOLDER))
 }
 
+fn launch(size: (u16, u16)) -> Harness {
+    Harness::launch_with_size(size.0, size.1)
+}
+
+fn occurrences(harness: &Harness, text: &str) -> usize {
+    harness.screen().matches(text).count()
+}
+
 #[test]
-fn the_album_screen_header_shows_the_albums_cover() {
-    let mut harness = Harness::launch();
+fn a_wide_search_previews_the_selected_result_beside_the_list() {
+    let mut harness = launch(WIDE);
+    serve_search(&harness, DISCOVERY_COVER, DAFT_PUNK_PICTURE);
+    serve_image(&harness, &cover_target(ONE_MORE_TIME_COVER), GREEN);
+
+    search_daft_punk(&mut harness);
+
+    let screen = harness.screen();
+    let cells = cells_of(&harness, GREEN);
+    assert!(cells > DRAWN, "{cells} cells of the Cover\n{screen}");
+    // Once in the list, once in full under the Cover.
+    assert_eq!(occurrences(&harness, "One More Time"), 2, "{screen}");
+    assert_eq!(image_targets(&harness), [cover_target(ONE_MORE_TIME_COVER)]);
+}
+
+#[test]
+fn a_narrow_search_has_no_preview_and_fetches_no_image() {
+    let mut harness = launch(NARROW);
+    serve_search(&harness, DISCOVERY_COVER, DAFT_PUNK_PICTURE);
+    serve_image(&harness, &cover_target(ONE_MORE_TIME_COVER), GREEN);
+
+    search_daft_punk(&mut harness);
+
+    let screen = harness.screen();
+    assert_eq!(occurrences(&harness, "One More Time"), 1, "{screen}");
+    assert_eq!(cells_of(&harness, GREEN), 0);
+    assert!(!shows_placeholder(&harness), "{screen}");
+    assert!(image_targets(&harness).is_empty());
+}
+
+#[test]
+fn moving_the_selection_previews_the_newly_selected_result_only() {
+    let mut harness = launch(WIDE);
+    serve_search(&harness, DISCOVERY_COVER, DAFT_PUNK_PICTURE);
+    serve_image(&harness, &cover_target(ONE_MORE_TIME_COVER), GREEN);
+    serve_image(&harness, &picture_target(DAFT_PUNK_PICTURE), BLUE);
+    search_daft_punk(&mut harness);
+
+    harness.press(KeyCode::Down);
+
+    let screen = harness.screen();
+    assert!(cells_of(&harness, BLUE) > DRAWN, "{screen}");
+    assert_eq!(cells_of(&harness, GREEN), 0, "{screen}");
+    assert_eq!(occurrences(&harness, "One More Time"), 1, "{screen}");
+    assert!(occurrences(&harness, "39 Albums") == 2, "{screen}");
+    // Justice, Calvin Harris and the Albums were never selected.
+    assert_eq!(
+        image_targets(&harness),
+        [
+            cover_target(ONE_MORE_TIME_COVER),
+            picture_target(DAFT_PUNK_PICTURE)
+        ]
+    );
+}
+
+#[test]
+fn a_previous_selections_image_arriving_late_is_not_shown() {
+    let mut harness = launch(WIDE);
+    serve_search(&harness, DISCOVERY_COVER, DAFT_PUNK_PICTURE);
+    serve_image(&harness, &cover_target(ONE_MORE_TIME_COVER), GREEN);
+    serve_image(&harness, &picture_target(DAFT_PUNK_PICTURE), BLUE);
+    harness
+        .deezer()
+        .hold(Upstream::Images, "GET", &cover_target(ONE_MORE_TIME_COVER));
+    search_daft_punk(&mut harness);
+    harness.press(KeyCode::Down);
+
+    harness
+        .deezer()
+        .release(Upstream::Images, "GET", &cover_target(ONE_MORE_TIME_COVER));
+    harness.advance(Duration::ZERO);
+
+    let screen = harness.screen();
+    assert_eq!(cells_of(&harness, GREEN), 0, "{screen}");
+    assert!(cells_of(&harness, BLUE) > DRAWN, "{screen}");
+}
+
+#[test]
+fn a_placeholder_stands_in_while_the_previewed_cover_loads() {
+    let mut harness = launch(WIDE);
+    serve_search(&harness, DISCOVERY_COVER, DAFT_PUNK_PICTURE);
+    serve_image(&harness, &cover_target(ONE_MORE_TIME_COVER), GREEN);
+    harness
+        .deezer()
+        .hold(Upstream::Images, "GET", &cover_target(ONE_MORE_TIME_COVER));
+    search_daft_punk(&mut harness);
+
+    assert!(shows_placeholder(&harness), "{}", harness.screen());
+    assert_eq!(cells_of(&harness, GREEN), 0);
+
+    harness
+        .deezer()
+        .release(Upstream::Images, "GET", &cover_target(ONE_MORE_TIME_COVER));
+    harness.advance(Duration::ZERO);
+
+    assert!(!shows_placeholder(&harness), "{}", harness.screen());
+    assert!(cells_of(&harness, GREEN) > DRAWN);
+}
+
+#[test]
+fn a_previewed_cover_that_cannot_be_fetched_leaves_the_placeholder() {
+    let mut harness = launch(WIDE);
+    serve_search(&harness, DISCOVERY_COVER, DAFT_PUNK_PICTURE);
+
+    search_daft_punk(&mut harness);
+
+    let screen = harness.screen();
+    assert!(shows_placeholder(&harness), "{screen}");
+    assert_eq!(occurrences(&harness, "One More Time"), 2, "{screen}");
+    assert_eq!(image_targets(&harness), [cover_target(ONE_MORE_TIME_COVER)]);
+}
+
+/// The row of the popup's title, and the column of its first cell of
+/// content: a list at the top of the popup starts on the row under it.
+fn popup_top(harness: &Harness) -> u16 {
+    let screen = harness.screen();
+    let row = screen
+        .lines()
+        .position(|line| line.contains(" Search "))
+        .expect("the search popup is open");
+    row as u16
+}
+
+fn row_of(harness: &Harness, text: &str) -> u16 {
+    let screen = harness.screen();
+    let row = screen
+        .lines()
+        .position(|line| line.contains(text))
+        .unwrap_or_else(|| panic!("{text} is not on screen\n{screen}"));
+    row as u16
+}
+
+#[test]
+fn an_opened_album_shows_its_cover_in_the_preview_and_its_list_from_the_top() {
+    let mut harness = launch(WIDE);
     serve_search(&harness, DISCOVERY_COVER, DAFT_PUNK_PICTURE);
     serve_image(&harness, &cover_target(DISCOVERY_COVER), RED);
 
     open_discovery(&mut harness);
 
     let screen = harness.screen();
-    assert!(screen.contains("1. One More Time"), "{screen}");
+    assert_eq!(
+        row_of(&harness, "1. One More Time"),
+        popup_top(&harness) + 1
+    );
     let cells = cells_of(&harness, RED);
     assert!(cells > DRAWN, "{cells} cells of the Cover\n{screen}");
     assert!(!shows_placeholder(&harness), "{screen}");
-    assert_eq!(image_targets(&harness), [cover_target(DISCOVERY_COVER)]);
+    assert!(screen.contains("Daft Punk · 14 Tracks"), "{screen}");
+    // Previewed once, when the selection reached it, and not fetched
+    // again when opened.
+    let discovery = cover_target(DISCOVERY_COVER);
+    let fetched = image_targets(&harness);
+    assert_eq!(
+        fetched
+            .iter()
+            .filter(|&target| *target == discovery)
+            .count(),
+        1,
+        "{fetched:?}"
+    );
 }
 
 #[test]
-fn the_artist_screen_header_shows_the_artists_picture_like_a_cover() {
-    let mut harness = Harness::launch();
+fn an_opened_artist_shows_their_picture_in_the_preview_and_their_list_from_the_top() {
+    let mut harness = launch(WIDE);
     serve_search(&harness, DISCOVERY_COVER, DAFT_PUNK_PICTURE);
     serve_image(&harness, &picture_target(DAFT_PUNK_PICTURE), BLUE);
 
     open_daft_punk(&mut harness);
 
     let screen = harness.screen();
-    assert!(screen.contains("top tracks"), "{screen}");
+    assert_eq!(row_of(&harness, "top tracks"), popup_top(&harness) + 1);
     let cells = cells_of(&harness, BLUE);
     assert!(cells > DRAWN, "{cells} cells of the picture\n{screen}");
-    assert_eq!(image_targets(&harness), [picture_target(DAFT_PUNK_PICTURE)]);
+    assert!(screen.contains("39 Albums"), "{screen}");
+    assert_eq!(
+        image_targets(&harness),
+        [
+            cover_target(ONE_MORE_TIME_COVER),
+            picture_target(DAFT_PUNK_PICTURE)
+        ]
+    );
+}
+
+#[test]
+fn a_narrow_opened_artist_lists_from_the_top_without_an_image() {
+    let mut harness = launch(NARROW);
+    serve_search(&harness, DISCOVERY_COVER, DAFT_PUNK_PICTURE);
+    serve_image(&harness, &picture_target(DAFT_PUNK_PICTURE), BLUE);
+
+    open_daft_punk(&mut harness);
+
+    let screen = harness.screen();
+    assert_eq!(row_of(&harness, "top tracks"), popup_top(&harness) + 1);
+    assert_eq!(cells_of(&harness, BLUE), 0, "{screen}");
+    assert!(!shows_placeholder(&harness), "{screen}");
+    assert!(image_targets(&harness).is_empty());
 }
 
 #[test]
 fn an_album_opened_from_its_artist_shows_its_cover_and_back_shows_the_picture_again() {
-    let mut harness = Harness::launch();
+    let mut harness = launch(WIDE);
     serve_search(&harness, DISCOVERY_COVER, DAFT_PUNK_PICTURE);
     serve_image(&harness, &picture_target(DAFT_PUNK_PICTURE), BLUE);
     serve_image(&harness, &cover_target(DISCOVERY_COVER), RED);
@@ -230,6 +418,7 @@ fn an_album_opened_from_its_artist_shows_its_cover_and_back_shows_the_picture_ag
     assert_eq!(
         image_targets(&harness),
         [
+            cover_target(ONE_MORE_TIME_COVER),
             picture_target(DAFT_PUNK_PICTURE),
             cover_target(DISCOVERY_COVER)
         ]
@@ -238,7 +427,7 @@ fn an_album_opened_from_its_artist_shows_its_cover_and_back_shows_the_picture_ag
 
 #[test]
 fn a_placeholder_stands_in_while_the_cover_loads() {
-    let mut harness = Harness::launch();
+    let mut harness = launch(WIDE);
     serve_search(&harness, DISCOVERY_COVER, DAFT_PUNK_PICTURE);
     serve_image(&harness, &cover_target(DISCOVERY_COVER), RED);
     harness
@@ -260,29 +449,33 @@ fn a_placeholder_stands_in_while_the_cover_loads() {
 
 #[test]
 fn a_placeholder_stands_in_when_the_album_names_no_cover() {
-    let mut harness = Harness::launch();
+    let mut harness = launch(WIDE);
     serve_search(&harness, "", DAFT_PUNK_PICTURE);
 
     open_discovery(&mut harness);
 
     assert!(shows_placeholder(&harness), "{}", harness.screen());
-    assert!(image_targets(&harness).is_empty());
+    let fetched = image_targets(&harness);
+    assert!(
+        !fetched.iter().any(|target| target.contains("/cover//")),
+        "{fetched:?}"
+    );
 }
 
 #[test]
 fn a_placeholder_stands_in_when_the_artist_has_no_picture() {
-    let mut harness = Harness::launch();
+    let mut harness = launch(WIDE);
     serve_search(&harness, DISCOVERY_COVER, "");
 
     open_daft_punk(&mut harness);
 
     assert!(shows_placeholder(&harness), "{}", harness.screen());
-    assert!(image_targets(&harness).is_empty());
+    assert_eq!(image_targets(&harness), [cover_target(ONE_MORE_TIME_COVER)]);
 }
 
 #[test]
 fn a_cover_that_cannot_be_fetched_leaves_the_placeholder() {
-    let mut harness = Harness::launch();
+    let mut harness = launch(WIDE);
     serve_search(&harness, DISCOVERY_COVER, DAFT_PUNK_PICTURE);
 
     open_discovery(&mut harness);
@@ -293,24 +486,8 @@ fn a_cover_that_cannot_be_fetched_leaves_the_placeholder() {
 }
 
 #[test]
-fn result_rows_carry_no_image() {
-    let mut harness = Harness::launch();
-    serve_search(&harness, DISCOVERY_COVER, DAFT_PUNK_PICTURE);
-    serve_image(&harness, &cover_target(DISCOVERY_COVER), RED);
-    serve_image(&harness, &picture_target(DAFT_PUNK_PICTURE), BLUE);
-
-    search_daft_punk(&mut harness);
-
-    let screen = harness.screen();
-    assert!(screen.contains("Discovery"), "{screen}");
-    assert!(screen.contains("Daft Punk"), "{screen}");
-    assert!(image_targets(&harness).is_empty());
-    assert!(!shows_placeholder(&harness), "{screen}");
-}
-
-#[test]
-fn header_images_are_held_in_memory_only() {
-    let mut harness = Harness::launch();
+fn preview_images_are_held_in_memory_only() {
+    let mut harness = launch(WIDE);
     serve_search(&harness, DISCOVERY_COVER, DAFT_PUNK_PICTURE);
     serve_image(&harness, &cover_target(DISCOVERY_COVER), RED);
     serve_image(&harness, &picture_target(DAFT_PUNK_PICTURE), BLUE);
