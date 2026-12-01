@@ -612,6 +612,38 @@ impl Deezer {
         Ok(self.private_api.mix(session, seed_id))
     }
 
+    /// The Tracks the Listener marked as Favorites, newest first.
+    pub fn favorite_ids(
+        &self,
+        session: &Session,
+    ) -> Result<impl Future<Output = Result<Vec<TrackId>, LoadError>> + Send + 'static, RateLimited>
+    {
+        self.take_request_slots(1)?;
+        Ok(self.private_api.favorite_ids(session))
+    }
+
+    /// Marks Track `track_id`, started from `context`, as a Favorite.
+    pub fn add_favorite(
+        &self,
+        session: &Session,
+        track_id: TrackId,
+        context: &ListenContext,
+    ) -> Result<impl Future<Output = Result<(), LoadError>> + Send + 'static, RateLimited> {
+        self.take_request_slots(1)?;
+        Ok(self.private_api.add_favorite(session, track_id, context))
+    }
+
+    /// Unmarks Track `track_id`, started from `context`, as a Favorite.
+    pub fn remove_favorite(
+        &self,
+        session: &Session,
+        track_id: TrackId,
+        context: &ListenContext,
+    ) -> Result<impl Future<Output = Result<(), LoadError>> + Send + 'static, RateLimited> {
+        self.take_request_slots(1)?;
+        Ok(self.private_api.remove_favorite(session, track_id, context))
+    }
+
     /// Takes a slot of the public API's own budget.
     fn take_catalogue_slot(&self) -> Result<(), RateLimited> {
         self.catalogue_rate_limiter

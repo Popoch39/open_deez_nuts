@@ -1,6 +1,7 @@
 //! Deezer's private web API: the internal gateway its web player talks to
 //! (ADR 0002). Only for what the public API cannot do.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::hash::{BuildHasher, Hasher, RandomState};
@@ -131,6 +132,76 @@ impl PrivateApi {
                 .into_iter()
                 .map(TrackData::into_track)
                 .collect()
+        }
+    }
+
+    /// The Tracks the Listener marked as Favorites, newest first.
+    pub fn favorite_ids(
+        &self,
+        session: &Session,
+    ) -> impl Future<Output = Result<Vec<TrackId>, LoadError>> + Send + 'static {
+        let request = self
+            .gateway("song.getFavoriteIds", &session.api_token)
+            .header(COOKIE, session.cookie())
+            .json(&FavoriteIdsRequest {
+                start: 0,
+                nb: ALL_FAVORITES,
+            });
+        async move {
+            let response: GatewayReply<FavoriteIds> =
+                request.send().await?.error_for_status()?.json().await?;
+            let mut favorites = response.into_results()?.data;
+            // The gateway lists them oldest first.
+            favorites.sort_by_key(|favorite| Reverse(favorite.added));
+            favorites
+                .into_iter()
+                .map(|favorite| {
+                    favorite.id.parse().map(TrackId).map_err(|_| {
+                        LoadError::Changed("a Favorite is not described as expected".to_owned())
+                    })
+                })
+                .collect()
+        }
+    }
+
+    /// Marks Track `track_id` as a Favorite, from where it was started.
+    pub fn add_favorite(
+        &self,
+        session: &Session,
+        track_id: TrackId,
+        context: &ListenContext,
+    ) -> impl Future<Output = Result<(), LoadError>> + Send + 'static {
+        self.change_favorites("song.addFavorites", session, track_id, context)
+    }
+
+    /// Unmarks Track `track_id` as a Favorite.
+    pub fn remove_favorite(
+        &self,
+        session: &Session,
+        track_id: TrackId,
+        context: &ListenContext,
+    ) -> impl Future<Output = Result<(), LoadError>> + Send + 'static {
+        self.change_favorites("song.removeFavorites", session, track_id, context)
+    }
+
+    fn change_favorites(
+        &self,
+        method: &str,
+        session: &Session,
+        track_id: TrackId,
+        context: &ListenContext,
+    ) -> impl Future<Output = Result<(), LoadError>> + Send + 'static {
+        let request = self
+            .gateway(method, &session.api_token)
+            .header(COOKIE, session.cookie())
+            .json(&FavoritesRequest {
+                ids: [track_id.to_string()],
+                context: ListenContextRecord::new(context),
+            });
+        async move {
+            let response: GatewayReply<IgnoredAny> =
+                request.send().await?.error_for_status()?.json().await?;
+            response.into_results().map(|_| ())
         }
     }
 
@@ -383,6 +454,40 @@ struct ListDataRequest {
 #[derive(Deserialize)]
 struct ListData {
     data: Vec<TrackData>,
+}
+
+/// More than any Listener has: the gateway hands every id over in one
+/// call, without pages.
+const ALL_FAVORITES: u32 = 10_000;
+
+#[derive(Serialize)]
+struct FavoriteIdsRequest {
+    start: u32,
+    nb: u32,
+}
+
+#[derive(Deserialize)]
+struct FavoriteIds {
+    data: Vec<FavoriteRecord>,
+}
+
+#[derive(Deserialize)]
+struct FavoriteRecord {
+    #[serde(rename = "SNG_ID")]
+    id: String,
+    /// When it was marked, as Unix seconds.
+    #[serde(rename = "DATE_FAVORITE")]
+    added: u64,
+}
+
+/// The web player sends the page the Track was marked from, as for a
+/// Listen.
+#[derive(Serialize)]
+struct FavoritesRequest {
+    #[serde(rename = "IDS")]
+    ids: [String; 1],
+    #[serde(rename = "CTXT")]
+    context: ListenContextRecord,
 }
 
 #[derive(Serialize)]

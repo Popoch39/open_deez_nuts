@@ -60,6 +60,10 @@ fn control_keys(playing: bool, next: bool) -> impl Iterator<Item = KeyHint> {
             key: "p",
             action: "Previous",
         },
+        KeyHint {
+            key: "f",
+            action: "Favorite",
+        },
     ];
     let volume = KeyHint {
         key: "+/-",
