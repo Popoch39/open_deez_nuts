@@ -78,19 +78,44 @@ Queue runs out, a Mix picks up where it ended.
 
 ## Install
 
-On Linux (x86_64 or aarch64), the install script downloads the latest release
-binary, checks its SHA-256 and puts it in `~/.local/bin`:
+### Prebuilt binary (Linux x86_64 and aarch64)
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Popoch39/open_deez_nuts/main/install.sh | sh
 ```
 
-Set `ODN_INSTALL_DIR` to install elsewhere, or `ODN_VERSION` (e.g. `v0.1.0`)
-to pick a release. The binary needs the ALSA library at runtime (`alsa-lib` /
-`libasound2`), installed on almost every desktop Linux. The archives are also
-on the [releases page](https://github.com/Popoch39/open_deez_nuts/releases).
+The script downloads the latest release, checks its SHA-256 and installs `odn`
+to `~/.local/bin`. If that directory is not in your `PATH`, it says so: add
+`export PATH="$HOME/.local/bin:$PATH"` to your shell's configuration.
 
-Or build it from source, which needs a Rust toolchain and the ALSA headers:
+The binary needs the ALSA library at runtime (`alsa-lib` / `libasound2`),
+installed on almost every desktop Linux.
+
+To install elsewhere or a given version, pass these to `sh`:
+
+| Variable | Default | Example |
+| --- | --- | --- |
+| `ODN_INSTALL_DIR` | `~/.local/bin` | `ODN_INSTALL_DIR=~/bin` |
+| `ODN_VERSION` | the latest release | `ODN_VERSION=v0.1.0` |
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Popoch39/open_deez_nuts/main/install.sh | ODN_INSTALL_DIR=~/bin sh
+```
+
+The script never uses `sudo`: for a system directory such as
+`/usr/local/bin`, pipe it to `sudo env ODN_INSTALL_DIR=/usr/local/bin sh`.
+
+To update, run the same command again. To uninstall, delete the binary
+(`rm ~/.local/bin/odn`), and `~/.local/share/odn` and `~/.config/odn` with it
+to forget the ARL and the settings.
+
+The archives and their checksums are also on the
+[releases page](https://github.com/Popoch39/open_deez_nuts/releases).
+
+### From source
+
+On other platforms or architectures, build it with Cargo, which needs a Rust
+toolchain and the ALSA headers (`alsa-lib` / `libasound2-dev`):
 
 ```sh
 cargo install --git https://github.com/Popoch39/open_deez_nuts odn
