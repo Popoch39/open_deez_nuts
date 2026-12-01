@@ -378,6 +378,9 @@ impl From<reqwest::Error> for LoadError {
 /// A Track's media, decrypted, in memory only (ADR 0001): enough of it to
 /// start playing, the rest on its way.
 pub struct LoadedTrack {
+    /// The Track whose media this is: the one asked for, or the one Deezer
+    /// serves in its place.
+    pub track_id: TrackId,
     pub media: Media,
     /// The format the media service served it in.
     pub quality: Quality,
@@ -638,12 +641,12 @@ impl Deezer {
         let max_quality = self.max_quality;
         Ok(async move {
             let key = key.await?;
-            let track_token = track_token.await?;
+            let (served_id, track_token) = track_token.await?;
             let (url, quality) = media_service
                 .media_url(&license_token, &track_token, max_quality)
                 .await?;
             let (media, mut download) = media_service
-                .download(&url, TrackCipher::new(track_id, &key))
+                .download(&url, TrackCipher::new(served_id, &key))
                 .await?;
             let rest = match download
                 .fill(PLAYABLE_FROM)
@@ -654,6 +657,7 @@ impl Deezer {
                 Filled::Enough | Filled::Abandoned => Some(Box::new(download)),
             };
             Ok(LoadedTrack {
+                track_id: served_id,
                 media,
                 quality,
                 rest,

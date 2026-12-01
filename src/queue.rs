@@ -72,23 +72,23 @@ impl Queue {
         }
     }
 
-    /// Favorite `tracks` from the one at `start` onward, that Track itself
-    /// excepted since it is the one to play now.
+    /// The playable Favorite `tracks` from the one at `start` onward, that
+    /// Track itself excepted since it is the one to play now.
     pub fn favorites(tracks: Vec<Track>, start: usize) -> Self {
         Self {
             seen: tracks.iter().map(|track| track.id).collect(),
-            upcoming: tracks.iter().skip(start + 1).cloned().collect(),
+            upcoming: playable_after(&tracks, start),
             source: Source::Favorites { tracks },
             from_mix: HashSet::new(),
         }
     }
 
-    /// Playlist `tracks` from the one at `start` onward, that Track itself
-    /// excepted since it is the one to play now.
+    /// The playable Playlist `tracks` from the one at `start` onward, that
+    /// Track itself excepted since it is the one to play now.
     pub fn playlist(tracks: Vec<Track>, start: usize) -> Self {
         Self {
             seen: tracks.iter().map(|track| track.id).collect(),
-            upcoming: tracks.iter().skip(start + 1).cloned().collect(),
+            upcoming: playable_after(&tracks, start),
             source: Source::Playlist { tracks },
             from_mix: HashSet::new(),
         }
@@ -167,4 +167,15 @@ impl Queue {
             }
         }
     }
+}
+
+/// The playable `tracks` after the one at `start`, so that playback never
+/// stops on a Track Deezer does not serve.
+fn playable_after(tracks: &[Track], start: usize) -> VecDeque<Track> {
+    tracks
+        .iter()
+        .skip(start + 1)
+        .filter(|track| track.playable)
+        .cloned()
+        .collect()
 }

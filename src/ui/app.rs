@@ -128,6 +128,8 @@ struct Played {
 
 /// What the Listen of a Track that started playing needs from its start.
 struct Listening {
+    /// The Track heard, which Deezer may serve in place of the one started.
+    track_id: TrackId,
     since: SystemTime,
     quality: Quality,
 }
@@ -1206,13 +1208,19 @@ impl App {
         now: Instant,
     ) -> Result<(Status, Option<Listening>), String> {
         Ok(match loaded {
-            Ok(LoadedTrack { media, quality, .. }) => match self.services.player.play(media, now) {
+            Ok(LoadedTrack {
+                track_id,
+                media,
+                quality,
+                ..
+            }) => match self.services.player.play(media, now) {
                 Err(PlayError::Undecodable(reason)) => return Err(undecodable(&reason)),
                 Ok(()) => {
                     self.unplayable_in_a_row = 0;
                     (
                         Status::Playing,
                         Some(Listening {
+                            track_id,
                             since: self.services.clock.system_time(),
                             quality,
                         }),
@@ -1465,14 +1473,19 @@ impl App {
         let Some(Current {
             track,
             context,
-            listening: Some(Listening { since, quality }),
+            listening:
+                Some(Listening {
+                    track_id,
+                    since,
+                    quality,
+                }),
             ..
         }) = &self.current
         else {
             return;
         };
         self.listens.push(Listen {
-            track_id: track.id,
+            track_id: *track_id,
             mix_payload: track.mix_payload.clone(),
             quality: *quality,
             context: context.clone(),

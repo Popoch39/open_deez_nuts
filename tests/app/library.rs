@@ -12,9 +12,10 @@ use crate::mix::{
     starts_with_samples_of,
 };
 use crate::playing::LIST_DATA_CALL;
+use crate::search::{TOKYO_NIGHT_COMMENT, position_of};
 use crate::support::{
-    ACCOUNT_CALL, FAVORITE_IDS, FAVORITE_IDS_CALL, Harness, REJECTED_ARL, SESSION_COOKIE, Upstream,
-    read_fixture,
+    ACCOUNT_CALL, FAVORITE_IDS, FAVORITE_IDS_CALL, Harness, REJECTED_ARL, SESSION_COOKIE,
+    SyntheticMedia, Upstream, read_fixture,
 };
 
 /// 45 Favorites: two batches of Tracks to load.
@@ -84,7 +85,13 @@ const BLIND_TEST: u64 = 9382099262;
 const BLIND_TEST_ENTRY: usize = 5;
 /// The Tracks of [`BLIND_TEST`], in its order.
 const THE_LOGICAL_SONG: u64 = 2503274;
+/// Only playable through its `FALLBACK`, [`ANOTHER_BRICK_FALLBACK`].
+const ANOTHER_BRICK_IN_THE_WALL: u64 = 477950852;
+const ANOTHER_BRICK_FALLBACK: u64 = 116914284;
 const VIDEO_KILLED_THE_RADIO_STAR: u64 = 2509817;
+/// Unavailable, without a `FALLBACK`: last of [`BLIND_TEST`].
+const DESOLE_POUR_HIER_SOIR: &str = "Désolé pour hier soir";
+const DESOLE_POUR_HIER_SOIR_ENTRY: usize = 3;
 
 fn serve_playlists(harness: &Harness, fixture: &str) {
     harness
@@ -761,4 +768,157 @@ fn reopening_the_library_fetches_the_playlists_again() {
     harness.press(LIBRARY_KEY);
 
     assert_eq!(bodies_sent(&harness, PLAYLISTS_CALL).len(), 2);
+}
+
+#[test]
+fn an_unavailable_playlist_track_is_drawn_greyed() {
+    let mut harness = Harness::launch();
+    serve_library(&harness);
+
+    open_blind_test(&mut harness);
+
+    let (x, y) = position_of(&harness, DESOLE_POUR_HIER_SOIR);
+    assert_eq!(harness.cell(x, y).fg, TOKYO_NIGHT_COMMENT);
+    let (x, y) = position_of(&harness, "Another Brick In The Wall");
+    assert_ne!(harness.cell(x, y).fg, TOKYO_NIGHT_COMMENT);
+}
+
+#[test]
+fn enter_on_an_unavailable_playlist_track_starts_nothing() {
+    let mut harness = Harness::launch();
+    serve_library(&harness);
+    open_blind_test(&mut harness);
+    for _ in 0..DESOLE_POUR_HIER_SOIR_ENTRY {
+        harness.press(KeyCode::Down);
+    }
+
+    harness.press(KeyCode::Enter);
+
+    let screen = harness.screen();
+    assert!(screen.contains(LIBRARY_TITLE), "{screen}");
+    assert!(bodies_sent(&harness, LIST_DATA_CALL).is_empty());
+    assert!(harness.audio().samples().is_empty());
+}
+
+#[test]
+fn starting_a_playlist_track_queues_only_the_available_tracks_after_it() {
+    let mut harness = Harness::launch();
+    serve_library(&harness);
+    serve_media_of(&harness, THE_LOGICAL_SONG);
+    open_blind_test(&mut harness);
+
+    harness.press(KeyCode::Enter);
+    harness.press(KeyCode::Char('u'));
+
+    let screen = harness.screen();
+    assert!(screen.contains("Video Killed The Radio Star"), "{screen}");
+    assert!(!screen.contains(DESOLE_POUR_HIER_SOIR), "{screen}");
+}
+
+/// The second batch of Favorites with [`HOLY_WARS`] unavailable, as Deezer
+/// lists a Track without rights and without a `FALLBACK`.
+fn favorites_batch2_without_holy_wars() -> Vec<u8> {
+    let mut batch: Value = serde_json::from_slice(&read_fixture(
+        "private_api/song_get_list_data_favorites_batch2.json",
+    ))
+    .expect("a JSON fixture");
+    let tracks = batch["results"]["data"]
+        .as_array_mut()
+        .expect("a list of Tracks");
+    let holy_wars = tracks
+        .iter_mut()
+        .find(|track| track["SNG_ID"].as_str().and_then(|id| id.parse().ok()) == Some(HOLY_WARS))
+        .expect("Holy Wars is in the second batch");
+    holy_wars["RIGHTS"] = serde_json::json!({});
+    serde_json::to_vec(&batch).expect("JSON")
+}
+
+#[test]
+fn an_unavailable_favorite_is_greyed_and_left_out_of_the_queue() {
+    let mut harness = Harness::launch();
+    serve_favorites(&harness);
+    harness.deezer().serve_body_matching(
+        Upstream::PrivateApi,
+        "POST",
+        LIST_DATA_CALL,
+        &format!("[\"{SULTANS_OF_SWING}\""),
+        favorites_batch2_without_holy_wars(),
+    );
+    serve_media_of(&harness, LA_CHEVRE);
+    open_favorites(&mut harness);
+    let (x, y) = position_of(&harness, "Holy Wars");
+    assert_eq!(harness.cell(x, y).fg, TOKYO_NIGHT_COMMENT);
+
+    harness.press(KeyCode::Enter);
+
+    assert!(
+        next_line(&harness).contains("Losing My Religion"),
+        "{}",
+        harness.screen()
+    );
+}
+
+/// Serves [`ANOTHER_BRICK_IN_THE_WALL`]'s Track data as Deezer describes it,
+/// with its `FALLBACK`, and the media of that fallback alone.
+fn serve_another_brick_through_its_fallback(harness: &Harness) -> SyntheticMedia {
+    let fallback = serve_media_of(harness, ANOTHER_BRICK_FALLBACK);
+    let playlist: Value =
+        serde_json::from_slice(&read_fixture(RECORDED_PLAYLIST_TRACKS)).expect("a JSON fixture");
+    let mut another_brick = playlist["results"]["data"][1].clone();
+    another_brick["TRACK_TOKEN"] = format!("FAKE_TRACK_TOKEN_{ANOTHER_BRICK_IN_THE_WALL}").into();
+    another_brick["FALLBACK"]["TRACK_TOKEN"] =
+        format!("FAKE_TRACK_TOKEN_{ANOTHER_BRICK_FALLBACK}").into();
+    let list_data = serde_json::json!({"error": [], "results": {"data": [another_brick]}});
+    harness.deezer().serve_body_matching(
+        Upstream::PrivateApi,
+        "POST",
+        LIST_DATA_CALL,
+        &format!("[{ANOTHER_BRICK_IN_THE_WALL}]"),
+        serde_json::to_vec(&list_data).expect("JSON"),
+    );
+    fallback
+}
+
+#[test]
+fn a_track_available_only_through_its_fallback_plays_the_fallback() {
+    let mut harness = Harness::launch();
+    serve_library(&harness);
+    let fallback = serve_another_brick_through_its_fallback(&harness);
+    open_blind_test(&mut harness);
+    harness.press(KeyCode::Down);
+
+    harness.press(KeyCode::Enter);
+
+    assert!(starts_with_samples_of(
+        &harness.audio().samples(),
+        &fallback
+    ));
+    assert!(
+        harness.screen().contains("Another Brick In The Wall"),
+        "{}",
+        harness.screen()
+    );
+}
+
+#[test]
+fn a_track_played_through_its_fallback_is_reported_as_a_listen_of_the_fallback() {
+    let mut harness = Harness::launch();
+    serve_library(&harness);
+    serve_another_brick_through_its_fallback(&harness);
+    accept_listens(&harness);
+    open_blind_test(&mut harness);
+    harness.press(KeyCode::Down);
+    harness.press(KeyCode::Enter);
+    harness.advance(Duration::from_secs(2));
+
+    harness.press(KeyCode::Char('q'));
+    harness.advance(Duration::from_secs(10));
+
+    let listens = listens(&harness);
+    assert_eq!(listens.len(), 1, "{listens:?}");
+    assert_eq!(
+        listens[0]["media"]["id"],
+        ANOTHER_BRICK_FALLBACK.to_string()
+    );
+    assert_eq!(listens[0]["ctxt"]["id"], BLIND_TEST);
 }

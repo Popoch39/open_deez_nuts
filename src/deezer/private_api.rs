@@ -51,12 +51,14 @@ impl PrivateApi {
         }
     }
 
-    /// The track token the media service wants for Track `track_id`.
+    /// The Track whose media plays for Track `track_id`, itself or the one
+    /// Deezer serves in its place, and the track token the media service
+    /// wants for it.
     pub fn track_token(
         &self,
         session: &Session,
         track_id: TrackId,
-    ) -> impl Future<Output = Result<String, LoadError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(TrackId, String), LoadError>> + Send + 'static {
         let request = self
             .gateway("song.getListData", &session.api_token)
             .header(COOKIE, session.cookie())
@@ -67,12 +69,25 @@ impl PrivateApi {
             let response: GatewayReply<ListData> =
                 request.send().await?.error_for_status()?.json().await?;
             let list = response.into_results()?;
-            let track = list.data.into_iter().next().ok_or_else(|| {
-                LoadError::Unavailable("Deezer has no media for this Track.".to_owned())
-            })?;
-            track.track_token.ok_or_else(|| {
+            let unavailable =
+                || LoadError::Unavailable("Deezer has no media for this Track.".to_owned());
+            let track = list.data.into_iter().next().ok_or_else(unavailable)?;
+            let (id, track) = if track.available() {
+                (track_id, track)
+            } else {
+                // The web player plays the fallback in its place, with its
+                // own id and token.
+                let fallback = track.fallback.ok_or_else(unavailable)?;
+                let id = fallback.id.as_deref().and_then(|id| id.parse().ok());
+                let id = id.ok_or_else(|| {
+                    LoadError::Malformed("the Track's fallback has no id".to_owned())
+                })?;
+                (TrackId(id), *fallback)
+            };
+            let track_token = track.track_token.ok_or_else(|| {
                 LoadError::Malformed("the Track's data has no track token".to_owned())
-            })
+            })?;
+            Ok((id, track_token))
         }
     }
 
@@ -696,10 +711,28 @@ struct TrackData {
     /// Only Mix Tracks have one.
     #[serde(rename = "__PAYLOAD__")]
     payload: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Empty when Deezer does not serve the Track itself.
+    #[serde(rename = "RIGHTS")]
+    rights: Option<serde_json::Map<String, serde_json::Value>>,
+    /// The Track Deezer serves in its place when it does not serve this one.
+    #[serde(rename = "FALLBACK")]
+    fallback: Option<Box<TrackData>>,
 }
 
 impl TrackData {
+    /// Whether Deezer serves this Track itself, as the web player decides:
+    /// neither `STATUS` nor an empty `MEDIA` tells. A Track described
+    /// without its rights is taken to be served.
+    fn available(&self) -> bool {
+        self.rights.as_ref().is_none_or(|rights| {
+            rights
+                .iter()
+                .any(|(name, value)| name.ends_with("_AVAILABLE") && value.as_bool() == Some(true))
+        })
+    }
+
     fn into_track(self) -> Result<Track, LoadError> {
+        let playable = self.available() || self.fallback.is_some();
         let changed = || LoadError::Changed("a Track is not described as expected".to_owned());
         let (Some(id), Some(title), Some(artist), Some(album), Some(duration)) =
             (self.id, self.title, self.artist, self.album, self.duration)
@@ -712,7 +745,7 @@ impl TrackData {
             artist,
             album,
             duration: Duration::from_secs(duration.parse().map_err(|_| changed())?),
-            playable: true,
+            playable,
             cover: self.cover.as_deref().and_then(CoverId::new),
             mix_payload: self.payload.map(MixPayload),
         })
