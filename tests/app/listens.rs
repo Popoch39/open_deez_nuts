@@ -45,6 +45,11 @@ pub(crate) fn listens(harness: &Harness) -> Vec<Value> {
         .collect()
 }
 
+/// Whether `id`, a Track id as Deezer writes it in JSON, is `track_id`.
+fn names_track(id: &Value, track_id: u64) -> bool {
+    id.as_str().and_then(|id| id.parse().ok()) == Some(track_id)
+}
+
 fn only_listen(harness: &Harness) -> Value {
     let listens = listens(harness);
     assert_eq!(listens.len(), 1, "{listens:?}");
@@ -440,7 +445,7 @@ fn a_mix_track_is_reported_with_the_recommendation_data_deezer_sent_with_it() {
         .as_array()
         .expect("a list of Tracks")
         .iter()
-        .find(|track| track["SNG_ID"] == AERODYNAMIC.to_string())
+        .find(|track| names_track(&track["SNG_ID"], AERODYNAMIC))
         .expect("Aerodynamic is in the recorded Mix")["__PAYLOAD__"]
         .clone();
     let listens = listens(&harness);
@@ -449,7 +454,7 @@ fn a_mix_track_is_reported_with_the_recommendation_data_deezer_sent_with_it() {
     let listen_of = |track_id: u64| {
         listens
             .iter()
-            .find(|listen| listen["media"]["id"] == track_id.to_string())
+            .find(|listen| names_track(&listen["media"]["id"], track_id))
             .expect("a Listen of the Track")
     };
     assert_eq!(listen_of(TRACK_ID)["payload"], serde_json::json!({}));
@@ -471,7 +476,7 @@ fn a_mix_track_is_reported_as_played_from_the_mix_of_its_seed() {
     let listens = listens(&harness);
     let mix_listen = listens
         .iter()
-        .find(|listen| listen["media"]["id"] == AERODYNAMIC.to_string())
+        .find(|listen| names_track(&listen["media"]["id"], AERODYNAMIC))
         .expect("a Listen of the Mix Track");
     assert_eq!(mix_listen["ctxt"]["t"], "track_mix_contextual");
     assert_eq!(mix_listen["ctxt"]["id"], TRACK_ID.to_string());
