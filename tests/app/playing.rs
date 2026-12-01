@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use ratatui::crossterm::event::KeyCode;
 
+use crate::playback_screen::knob;
 use crate::support::{
     CHANNELS, Harness, Launch, SAMPLE_RATE, SESSION_COOKIE, SyntheticMedia, TEST_ARL, Upstream,
     WebPlayerKey, read_fixture, synthetic_media,
@@ -20,8 +21,6 @@ pub(crate) const MEDIA_FILE: &str = "/media/1/FAKE_PATH?FAKE_QUERY";
 pub(crate) const RECORDED_CDN: &str = "https://cdnt-proxy.dzcdn.net";
 
 pub(crate) const SEARCH_TITLE: &str = "\u{f002} Search";
-/// What the elapsed part of the progress bar is drawn with.
-const PROGRESS: char = '━';
 /// Long enough for any search pause to be over.
 pub(crate) const PAUSE: Duration = Duration::from_secs(1);
 
@@ -92,14 +91,6 @@ fn footer(harness: &Harness) -> String {
         .to_owned()
 }
 
-fn progress_cells(harness: &Harness) -> usize {
-    harness
-        .screen()
-        .chars()
-        .filter(|&character| character == PROGRESS)
-        .count()
-}
-
 fn seconds_of_audio(samples: usize) -> f64 {
     samples as f64 / f64::from(SAMPLE_RATE) / CHANNELS as f64
 }
@@ -144,13 +135,13 @@ fn the_elapsed_time_and_the_progress_bar_follow_playback() {
     let mut harness = Harness::launch();
     let media = serve_track(&harness);
     play_first_result(&mut harness);
-    let progress_at_start = progress_cells(&harness);
+    let (knob_at_start, _) = knob(&harness);
 
     harness.advance(Duration::from_secs(2));
 
     let screen = harness.screen();
     assert!(screen.contains("0:02"), "{screen}");
-    assert!(progress_cells(&harness) > progress_at_start, "{screen}");
+    assert!(knob(&harness).0 > knob_at_start, "{screen}");
     let heard = harness.audio().samples();
     assert!(seconds_of_audio(heard.len()) >= 2.0);
     assert_eq!(heard[..], media.samples[..heard.len()]);

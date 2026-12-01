@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
+use crate::playback_screen::knob;
 use crate::playing::{MEDIA_FILE, TRACK_ID, play_first_result, serve_media, serve_track};
 use crate::support::{
     CHANNELS, Harness, Launch, SAMPLE_RATE, SyntheticMedia, TempDir, Upstream, read_fixture,
@@ -9,8 +10,6 @@ use crate::support::{
 };
 
 const TRACK_SECONDS: usize = 20;
-/// What the elapsed part of the progress bar is drawn with.
-const PROGRESS: char = '━';
 
 /// Serves a Track long enough to seek around in.
 fn serve_long_track(harness: &Harness) -> SyntheticMedia {
@@ -25,14 +24,6 @@ fn serve_long_track(harness: &Harness) -> SyntheticMedia {
 /// Where `position` in the Track starts among its samples.
 fn sample_at(position: Duration) -> usize {
     (position.as_secs_f64() * f64::from(SAMPLE_RATE)).round() as usize * CHANNELS
-}
-
-fn progress_cells(harness: &Harness) -> usize {
-    harness
-        .screen()
-        .chars()
-        .filter(|&character| character == PROGRESS)
-        .count()
 }
 
 /// Asserts that what was heard since the last seek is the Track from
@@ -64,13 +55,13 @@ fn left_seeks_backward_and_the_progress_bar_follows() {
     let media = serve_long_track(&harness);
     play_first_result(&mut harness);
     harness.advance(Duration::from_secs(12));
-    let progress_before = progress_cells(&harness);
+    let (knob_before, _) = knob(&harness);
 
     harness.press(KeyCode::Left);
 
     let screen = harness.screen();
     assert!(screen.contains("0:07"), "{screen}");
-    assert!(progress_cells(&harness) < progress_before, "{screen}");
+    assert!(knob(&harness).0 < knob_before, "{screen}");
     assert_heard_from(&harness, &media, Duration::from_secs(7));
 }
 
