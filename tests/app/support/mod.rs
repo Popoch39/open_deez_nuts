@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use odn::arl_store::ArlStore;
 use odn::config::ConfigFile;
-use odn::deezer::{Arl, Deezer, KeyFingerprint, KeySource, StreamKeys, WebPlayer};
+use odn::deezer::{Arl, Deezer, KeyFingerprint, KeySource, StreamKeys, Timeouts, WebPlayer};
 use odn::player::Player;
 use odn::ui::{App, Services};
 use odn::volume_store::VolumeStore;
@@ -66,6 +66,7 @@ pub struct Launch {
     web_player_served: bool,
     config_dir: TempDir,
     config: Option<&'static str>,
+    timeouts: Timeouts,
 }
 
 impl Launch {
@@ -83,7 +84,13 @@ impl Launch {
             web_player_served: false,
             config_dir: TempDir::new(),
             config: None,
+            timeouts: Timeouts::default(),
         }
+    }
+
+    /// The HTTP client gives up on Deezer after these.
+    pub fn timeouts(self, timeouts: Timeouts) -> Self {
+        Self { timeouts, ..self }
     }
 
     /// Signed in with a stored ARL of a paid account, as [`Harness::launch`].
@@ -193,8 +200,9 @@ impl Launch {
             .expect("application runtime");
         let app = App::new(Services {
             clock: clock.clone(),
-            deezer: Deezer::new(
+            deezer: Deezer::with_timeouts(
                 deezer.endpoints(),
+                self.timeouts,
                 clock.clone(),
                 StreamKeys::new(
                     key_source,

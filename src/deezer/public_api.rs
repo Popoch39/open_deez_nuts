@@ -16,11 +16,8 @@ pub struct PublicApi {
 }
 
 impl PublicApi {
-    pub fn new(base_url: String) -> Self {
-        Self {
-            http: super::http_client(),
-            base_url,
-        }
+    pub fn new(base_url: String, http: reqwest::Client) -> Self {
+        Self { http, base_url }
     }
 
     pub fn search_tracks(

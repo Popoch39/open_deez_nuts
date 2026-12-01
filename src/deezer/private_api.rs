@@ -21,11 +21,8 @@ pub struct PrivateApi {
 }
 
 impl PrivateApi {
-    pub fn new(base_url: String) -> Self {
-        Self {
-            http: super::http_client(),
-            base_url,
-        }
+    pub fn new(base_url: String, http: reqwest::Client) -> Self {
+        Self { http, base_url }
     }
 
     /// Reads the account the ARL belongs to and decides whether it may sign

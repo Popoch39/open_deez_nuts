@@ -47,11 +47,8 @@ pub struct MediaService {
 }
 
 impl MediaService {
-    pub fn new(base_url: String) -> Self {
-        Self {
-            http: super::http_client(),
-            base_url,
-        }
+    pub fn new(base_url: String, http: reqwest::Client) -> Self {
+        Self { http, base_url }
     }
 
     /// Where to download the media of the Track `track_token` stands for,

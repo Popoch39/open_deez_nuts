@@ -339,14 +339,31 @@ fn is_network_loss(error: &reqwest::Error) -> bool {
 /// network goes away mid-request, would hang a request forever instead of
 /// failing so that it can be retried. There is no overall timeout: a whole
 /// media file can take a while to download.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const READ_TIMEOUT: Duration = Duration::from_secs(30);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timeouts {
+    pub connect: Duration,
+    /// The longest wait for any part of an answer.
+    pub read: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            connect: Duration::from_secs(10),
+            read: Duration::from_secs(30),
+        }
+    }
+}
 
 /// The HTTP client every call to Deezer goes through.
 fn http_client() -> reqwest::Client {
+    http_client_with(Timeouts::default())
+}
+
+fn http_client_with(timeouts: Timeouts) -> reqwest::Client {
     reqwest::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .read_timeout(READ_TIMEOUT)
+        .connect_timeout(timeouts.connect)
+        .read_timeout(timeouts.read)
         .build()
         .expect("the HTTP client configuration is valid")
 }
@@ -372,11 +389,22 @@ pub struct Deezer {
 
 impl Deezer {
     pub fn new(endpoints: Endpoints, clock: Arc<dyn Clock>, stream_keys: StreamKeys) -> Self {
+        Self::with_timeouts(endpoints, Timeouts::default(), clock, stream_keys)
+    }
+
+    /// Gives up on a request to Deezer after `timeouts`.
+    pub fn with_timeouts(
+        endpoints: Endpoints,
+        timeouts: Timeouts,
+        clock: Arc<dyn Clock>,
+        stream_keys: StreamKeys,
+    ) -> Self {
+        let http = http_client_with(timeouts);
         Self {
-            public_api: public_api::PublicApi::new(endpoints.public_api),
-            images: images::ImageCdn::new(endpoints.images),
-            private_api: private_api::PrivateApi::new(endpoints.private_api),
-            media: media::MediaService::new(endpoints.media),
+            public_api: public_api::PublicApi::new(endpoints.public_api, http.clone()),
+            images: images::ImageCdn::new(endpoints.images, http.clone()),
+            private_api: private_api::PrivateApi::new(endpoints.private_api, http.clone()),
+            media: media::MediaService::new(endpoints.media, http),
             stream_keys,
             max_quality: Quality::default(),
             clock,

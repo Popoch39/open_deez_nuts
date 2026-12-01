@@ -85,6 +85,9 @@ struct State {
     requests: Vec<(Upstream, RecordedRequest)>,
     /// Routes whose responses wait until the test releases them.
     held_routes: HashSet<Route>,
+    /// Routes never answered, the connection left open, as when the network
+    /// silently stops answering mid-request.
+    stalled_routes: HashSet<Route>,
     /// The route of each request received on a held route and not answered
     /// yet.
     held_requests: Vec<Route>,
@@ -243,6 +246,14 @@ impl FixtureServer {
             assert!(Instant::now() < deadline, "held responses were not sent");
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// Never answers `method target` on `upstream`, leaving the connection
+    /// open: only the client's own timeouts can end such a request.
+    pub fn stall(&self, upstream: Upstream, method: &str, target: &str) {
+        self.lock()
+            .stalled_routes
+            .insert((upstream, method.to_owned(), target.to_owned()));
     }
 
     /// Cuts the network: from now on every connection is closed before
@@ -407,7 +418,7 @@ async fn route(
             })
             .map(|(_, _, response)| response.clone())
     };
-    let held = {
+    let (held, stalled) = {
         let mut state = shared.lock();
         state.requests.push((
             upstream,
@@ -422,8 +433,11 @@ async fn route(
         if held {
             state.held_requests.push(route.clone());
         }
-        held
+        (held, state.stalled_routes.contains(&route))
     };
+    if stalled {
+        std::future::pending::<()>().await;
+    }
     if held {
         while shared.lock().held_routes.contains(&route) {
             if releases.changed().await.is_err() {

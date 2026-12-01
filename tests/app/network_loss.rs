@@ -10,6 +10,8 @@ use crate::mix::{
     starts_with_samples_of,
 };
 use crate::playing::{PAUSE, TRACK_ID, TRACK_SECONDS, play_first_result, serve_track};
+use odn::deezer::Timeouts;
+
 use crate::support::{Harness, Launch, Upstream};
 
 /// The playback screen's indicator.
@@ -20,6 +22,12 @@ const SEARCH_OFFLINE: &str = "Results will appear once Deezer is reachable again
 const FIRST_RETRY: Duration = Duration::from_secs(2);
 /// Long enough for every request held back by the rate limit to be sent.
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(10);
+/// Short enough for a test to wait them out, in real time: the HTTP
+/// client's timers do not follow the injected clock.
+const STALL_TIMEOUTS: Timeouts = Timeouts {
+    connect: Duration::from_millis(200),
+    read: Duration::from_millis(200),
+};
 /// Short of a retry, to check that nothing was sent early.
 const JUST_BEFORE: Duration = Duration::from_millis(100);
 
@@ -337,4 +345,20 @@ fn a_listen_due_while_offline_waits_and_is_reported_once_the_network_returns() {
     let listens = listens(&harness);
     assert_eq!(listens.len(), 1, "{listens:?}");
     assert_eq!(listens[0]["media"]["id"], TRACK_ID.to_string());
+}
+
+#[test]
+fn a_connection_that_stops_answering_is_taken_for_a_lost_network() {
+    let mut harness = Launch::signed_in().timeouts(STALL_TIMEOUTS).start();
+    serve_track(&harness);
+    harness
+        .deezer()
+        .stall(Upstream::PublicApi, "GET", "/search/track?q=daft+punk");
+
+    type_text(&mut harness, "daft punk");
+    harness.advance(PAUSE);
+
+    let screen = harness.screen();
+    assert!(screen.contains(SEARCH_OFFLINE), "{screen}");
+    assert!(!screen.contains("unreachable"), "{screen}");
 }
