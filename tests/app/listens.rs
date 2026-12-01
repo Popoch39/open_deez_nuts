@@ -384,9 +384,12 @@ fn a_listen_beyond_the_rate_limit_waits_for_its_turn_instead_of_being_dropped() 
     assert!(listens(&harness).is_empty());
 
     harness.advance(Duration::from_secs(10));
-    let listens = listens(&harness);
-    assert_eq!(listens.len(), 2, "{listens:?}");
-    assert_eq!(listens[1]["lt"], 2);
+    // Both Listens go out together once the window frees, so they may reach
+    // Deezer in either order: each one carries when its Track started.
+    let mut listens = listens(&harness);
+    listens.sort_by_key(|listen| listen["ts_listen"].as_u64());
+    let heard: Vec<_> = listens.iter().map(|listen| listen["lt"].clone()).collect();
+    assert_eq!(heard, [1, 2], "{listens:?}");
 }
 
 #[test]
