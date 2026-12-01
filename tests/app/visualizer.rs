@@ -25,13 +25,15 @@ fn tone_after(silent_seconds: usize, seconds: usize) -> SyntheticMedia {
 
 /// `seconds` of white noise, loud in every band.
 pub(crate) fn noise(seconds: usize) -> SyntheticMedia {
-    synthetic_media_of(TRACK_ID, seconds, |frame, channel| {
-        // A linear congruential generator: random enough to be heard as
-        // noise, and the same on every run.
-        let state = (frame * 2 + channel) as u32;
-        let random = state.wrapping_mul(1_103_515_245).wrapping_add(12_345) >> 16;
-        (random as u16 as i32 - 32_768) as i16 / 2
-    })
+    synthetic_media_of(TRACK_ID, seconds, noise_sample)
+}
+
+fn noise_sample(frame: usize, channel: usize) -> i16 {
+    // A linear congruential generator: random enough to be heard as noise,
+    // and the same on every run.
+    let state = (frame * 2 + channel) as u32;
+    let random = state.wrapping_mul(1_103_515_245).wrapping_add(12_345) >> 16;
+    (random as u16 as i32 - 32_768) as i16 / 2
 }
 
 fn play(harness: &mut Harness, media: SyntheticMedia) {
@@ -99,6 +101,37 @@ fn the_bars_follow_what_is_heard_not_what_is_handed_ahead_to_the_output() {
 
     harness.advance(Duration::from_secs(1));
     assert!(bar_cells(&harness) > 0, "{}", harness.screen());
+}
+
+/// `noise_seconds` of white noise, then `silent_seconds` of silence.
+fn noise_then_silence(noise_seconds: usize, silent_seconds: usize) -> SyntheticMedia {
+    let noise_frames = noise_seconds * SAMPLE_RATE as usize;
+    synthetic_media_of(
+        TRACK_ID,
+        noise_seconds + silent_seconds,
+        |frame, channel| {
+            if frame < noise_frames {
+                noise_sample(frame, channel)
+            } else {
+                0
+            }
+        },
+    )
+}
+
+#[test]
+fn the_bars_fall_back_gradually_rather_than_at_once() {
+    let mut harness = Harness::launch();
+    play(&mut harness, noise_then_silence(1, 4));
+    harness.advance(Duration::from_secs(1));
+
+    // The window analysed is already all silence, yet the bars are still
+    // on their way down.
+    harness.advance(Duration::from_millis(300));
+    assert!(bar_cells(&harness) > 0, "{}", harness.screen());
+
+    harness.advance(Duration::from_secs(2));
+    assert_eq!(bar_cells(&harness), 0, "{}", harness.screen());
 }
 
 /// How many bars are drawn: runs of adjacent columns holding a bar glyph.

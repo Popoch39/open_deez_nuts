@@ -9,7 +9,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
 
 use super::cover::{self, Cover};
-use super::{icons, theme, visualizer};
+use super::visualizer::Visualizer;
+use super::{icons, theme};
 use crate::deezer::Track;
 use crate::player::{HeardAudio, Progress, Volume};
 
@@ -19,6 +20,8 @@ pub struct NowPlaying<'a> {
     pub state: State<'a>,
     /// What the Visualizer shows; `None` while nothing is heard.
     pub heard_audio: Option<HeardAudio>,
+    /// Eases the bars from one frame to the next.
+    pub visualizer: &'a Visualizer,
     /// `None` while the Track names no Cover.
     pub cover: Option<&'a Cover>,
 }
@@ -133,7 +136,7 @@ pub fn render(
         ),
         State::Failed(_) => {}
     }
-    visualizer::render(
+    now_playing.visualizer.render(
         frame,
         lower_half.inner(Margin::new(MARGIN, 0)),
         now_playing.heard_audio.as_ref(),

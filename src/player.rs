@@ -102,6 +102,8 @@ pub struct HeardAudio {
     /// The latest samples heard, oldest first.
     pub samples: Vec<f32>,
     pub sample_rate: u32,
+    /// When they were heard.
+    pub at: Instant,
 }
 
 /// The player's own volume, applied to the samples before they reach the
@@ -372,6 +374,7 @@ impl Player {
         Some(HeardAudio {
             samples: playback.handed.range(start..end).copied().collect(),
             sample_rate: playback.format.sample_rate,
+            at: now,
         })
     }
 
