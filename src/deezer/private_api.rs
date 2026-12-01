@@ -73,9 +73,9 @@ impl PrivateApi {
             let track = list.data.into_iter().next().ok_or_else(|| {
                 LoadError::Unavailable("Deezer has no media for this Track.".to_owned())
             })?;
-            track
-                .track_token
-                .ok_or_else(|| LoadError::Changed("the Track's data has no track token".to_owned()))
+            track.track_token.ok_or_else(|| {
+                LoadError::Malformed("the Track's data has no track token".to_owned())
+            })
         }
     }
 

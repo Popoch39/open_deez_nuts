@@ -84,7 +84,7 @@ impl MediaService {
         async move {
             let response: MediaResponse = request.send().await?.error_for_status()?.json().await?;
             let track = response.data.into_iter().next().ok_or_else(|| {
-                LoadError::Changed("the media service answered for no Track".to_owned())
+                LoadError::Malformed("the media service answered for no Track".to_owned())
             })?;
             if let Some(error) = track.errors.into_iter().next() {
                 return Err(LoadError::Unavailable(error.message));
@@ -100,13 +100,13 @@ impl MediaService {
                 .and_below()
                 .find(|quality| quality.format() == media.format)
             else {
-                return Err(LoadError::Changed(format!(
+                return Err(LoadError::Malformed(format!(
                     "the media service served {}, which was not asked for",
                     media.format
                 )));
             };
             if media.cipher.kind != CIPHER {
-                return Err(LoadError::Changed(format!(
+                return Err(LoadError::Malformed(format!(
                     "the media is encrypted with {}, not {CIPHER}",
                     media.cipher.kind
                 )));
@@ -116,7 +116,7 @@ impl MediaService {
                 .into_iter()
                 .next()
                 .map(|source| source.url)
-                .ok_or_else(|| LoadError::Changed("the media has no source".to_owned()))?;
+                .ok_or_else(|| LoadError::Malformed("the media has no source".to_owned()))?;
             Ok((url, quality))
         }
     }

@@ -243,6 +243,9 @@ pub enum LoadError {
     /// Deezer answered in a way this version of the player does not
     /// understand: something changed on Deezer's side.
     Changed(String),
+    /// Deezer's answer about this Track in particular is not one this
+    /// version of the player understands; other Tracks may still play.
+    Malformed(String),
     /// No stream key could be found to decrypt the media with.
     NoKey(KeyError),
     /// Deezer no longer accepts the session: either it went stale, or the

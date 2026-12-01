@@ -7,14 +7,14 @@ use ratatui::crossterm::event::KeyCode;
 
 use crate::mix::{
     AERODYNAMIC, AROUND_THE_WORLD, MIX_CALL, RATE_LIMIT_WINDOW, RECORDED_MIX, downloads_of,
-    serve_media_of, starts_with_samples_of,
+    media_file_of, serve_media_of, starts_with_samples_of,
 };
 use crate::playing::{
-    LIST_DATA_CALL, MEDIA_URL_CALL, PAUSE, SEARCH_TITLE, TRACK_ID, play_first_result,
+    LIST_DATA_CALL, MEDIA_URL_CALL, PAUSE, RECORDED_CDN, SEARCH_TITLE, TRACK_ID, play_first_result,
     recorded_media_urls, serve_media, serve_track,
 };
 use crate::search::{TOKYO_NIGHT_COMMENT, position_of};
-use crate::support::{Harness, Upstream, read_fixture, synthetic_media};
+use crate::support::{Harness, SyntheticMedia, Upstream, read_fixture, synthetic_media};
 
 /// What the media service answers for a Track it will not serve.
 const REFUSED_MEDIA: &str = "media/get_url_error_invalid_track_token.json";
@@ -267,4 +267,110 @@ fn a_track_that_failed_to_play_is_dimmed_in_later_results_and_cannot_be_started_
 
     assert!(harness.screen().contains(SEARCH_TITLE));
     assert_eq!(track_data_requests(&harness), 1);
+}
+
+/// Serves Aerodynamic, the first Track of the recorded Mix, with
+/// `media_urls` as the media service's answer and `media` on the CDN; and
+/// Around the World, after it, as it is.
+fn serve_mix_with_aerodynamic(
+    harness: &Harness,
+    media_urls: String,
+    media: Vec<u8>,
+) -> SyntheticMedia {
+    let around_the_world = serve_media_of(harness, AROUND_THE_WORLD);
+    let deezer = harness.deezer();
+    let track_token = format!("FAKE_TRACK_TOKEN_{AERODYNAMIC}");
+    let list_data = String::from_utf8(read_fixture("private_api/song_get_list_data.json"))
+        .expect("UTF-8 fixture")
+        .replace("FAKE_TRACK_TOKEN", &track_token);
+    deezer.serve_body_matching(
+        Upstream::PrivateApi,
+        "POST",
+        LIST_DATA_CALL,
+        &format!("[{AERODYNAMIC}]"),
+        list_data.into_bytes(),
+    );
+    let media_path = format!("FAKE_PATH_{AERODYNAMIC}");
+    deezer.serve_body_matching(
+        Upstream::Media,
+        "POST",
+        MEDIA_URL_CALL,
+        &track_token,
+        media_urls
+            .replace(RECORDED_CDN, &deezer.cdn_url())
+            .replace("FAKE_PATH", &media_path)
+            .into_bytes(),
+    );
+    deezer.serve_body(Upstream::Cdn, "GET", &media_file_of(AERODYNAMIC), media);
+    around_the_world
+}
+
+/// Plays the first search result, long enough to still play once the rate
+/// limit has room again, with the recorded Mix after it.
+fn play_first_result_before_the_mix(harness: &mut Harness) {
+    serve_media(
+        harness,
+        &recorded_media_urls(),
+        synthetic_media(TRACK_ID, 20),
+    );
+    harness
+        .deezer()
+        .serve(Upstream::PrivateApi, "POST", MIX_CALL, RECORDED_MIX);
+    play_first_result(harness);
+    harness.advance(RATE_LIMIT_WINDOW);
+}
+
+fn assert_aerodynamic_skipped_for(harness: &Harness, around_the_world: &SyntheticMedia) {
+    let screen = harness.screen();
+    assert!(screen.contains("Skipped “Aerodynamic”"), "{screen}");
+    assert!(!screen.contains("Deezer changed"), "{screen}");
+    assert!(screen.contains("Around the World"), "{screen}");
+    assert!(footer(harness).contains("Pause"), "{screen}");
+    assert!(starts_with_samples_of(
+        &harness.audio().samples(),
+        around_the_world
+    ));
+}
+
+#[test]
+fn a_track_whose_media_cannot_be_decoded_is_skipped() {
+    let mut harness = Harness::launch();
+    let around_the_world =
+        serve_mix_with_aerodynamic(&harness, recorded_media_urls(), vec![0x42; 8192]);
+    play_first_result_before_the_mix(&mut harness);
+
+    harness.press(KeyCode::Char('n'));
+
+    assert_aerodynamic_skipped_for(&harness, &around_the_world);
+}
+
+#[test]
+fn a_track_whose_media_answer_is_not_understood_is_skipped() {
+    let mut harness = Harness::launch();
+    let around_the_world = serve_mix_with_aerodynamic(
+        &harness,
+        recorded_media_urls().replace("BF_CBC_STRIPE", "AES_256_GCM"),
+        synthetic_media(AERODYNAMIC, 30).encrypted,
+    );
+    play_first_result_before_the_mix(&mut harness);
+
+    harness.press(KeyCode::Char('n'));
+
+    assert_aerodynamic_skipped_for(&harness, &around_the_world);
+}
+
+#[test]
+fn a_track_that_fails_to_decode_partway_is_skipped() {
+    let mut harness = Harness::launch();
+    // Cut short a third of the way through, as a damaged download would be.
+    let mut media = synthetic_media(AERODYNAMIC, 30).encrypted;
+    media.truncate(media.len() / 3);
+    let around_the_world = serve_mix_with_aerodynamic(&harness, recorded_media_urls(), media);
+    play_first_result_before_the_mix(&mut harness);
+    harness.press(KeyCode::Char('n'));
+    assert!(harness.screen().contains("Aerodynamic"));
+
+    harness.advance(Duration::from_secs(12));
+
+    assert_aerodynamic_skipped_for(&harness, &around_the_world);
 }

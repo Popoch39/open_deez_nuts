@@ -497,7 +497,7 @@ impl App {
         if elapsed.is_some_and(|elapsed| elapsed > RESTART_AFTER) || self.played.is_empty() {
             if elapsed.is_some() {
                 let result = self.services.player.seek(Duration::ZERO, now);
-                self.playback_failed(result);
+                self.playback_failed(result, now);
             }
             return;
         }
@@ -526,12 +526,12 @@ impl App {
             Direction::Forward => progress.elapsed + SEEK_STEP,
         };
         let result = self.services.player.seek(target, now);
-        self.playback_failed(result);
+        self.playback_failed(result, now);
     }
 
     fn set_volume(&mut self, volume: Volume, now: Instant) {
         let result = self.services.player.set_volume(volume, now);
-        self.playback_failed(result);
+        self.playback_failed(result, now);
         self.volume_problem = self.services.volume_store.save(volume).err().map(|error| {
             format!(
                 "not remembered in {}: {error}",
@@ -540,12 +540,34 @@ impl App {
         });
     }
 
-    /// Shows why playback stopped, if it did.
-    fn playback_failed(&mut self, result: Result<(), PlayError>) {
-        if let Err(error) = result
-            && let Some(current) = &mut self.current
-        {
-            current.status = Status::Failed(play_failure(&error));
+    /// Deals with playback having stopped, if it did.
+    fn playback_failed(&mut self, result: Result<(), PlayError>, now: Instant) {
+        if let Err(error) = result {
+            self.playback_stopped(error, now);
+        }
+    }
+
+    /// Media that stops decoding partway is this Track's fault, so it is
+    /// skipped like any unplayable Track; an output failure stops it all.
+    fn playback_stopped(&mut self, error: PlayError, now: Instant) {
+        match error {
+            PlayError::Undecodable(reason) => {
+                let next = self
+                    .queue
+                    .as_ref()
+                    .and_then(Queue::next)
+                    .map(|next| next.id);
+                self.listen_ended(next);
+                if let Some(current) = self.current.take() {
+                    self.skip(current.track, current.context, undecodable(&reason), now);
+                }
+            }
+            PlayError::Output(_) => {
+                if let Some(current) = &mut self.current {
+                    current.status = Status::Failed(play_failure(&error));
+                }
+                self.listen_ended(None);
+            }
         }
     }
 
@@ -1036,8 +1058,8 @@ impl App {
     }
 
     /// Hands the media to the player, and says how the Track's Listen
-    /// starts if it started playing. Fails with Deezer's reason when the
-    /// Track cannot be played at all, so that it can be skipped.
+    /// starts if it started playing. Fails with the reason when this Track
+    /// cannot be played at all, so that it can be skipped.
     fn play(
         &mut self,
         loaded: Result<LoadedTrack, LoadError>,
@@ -1045,6 +1067,7 @@ impl App {
     ) -> Result<(Status, Option<Listening>), String> {
         Ok(match loaded {
             Ok(LoadedTrack { media, quality }) => match self.services.player.play(media, now) {
+                Err(PlayError::Undecodable(reason)) => return Err(undecodable(&reason)),
                 Ok(()) => {
                     self.unplayable_in_a_row = 0;
                     (
@@ -1058,6 +1081,7 @@ impl App {
                 Err(error) => (Status::Failed(play_failure(&error)), None),
             },
             Err(LoadError::Unavailable(reason)) => return Err(reason),
+            Err(LoadError::Malformed(what)) => return Err(deezer_changed_for_track(&what)),
             Err(error) => (
                 Status::Failed(load_failure(error, &self.services.config_path)),
                 None,
@@ -1282,8 +1306,7 @@ impl App {
             && matches!(current.status, Status::Playing)
         {
             if let Err(error) = self.services.player.update(now) {
-                current.status = Status::Failed(play_failure(&error));
-                self.listen_ended(None);
+                self.playback_stopped(error, now);
             } else if self.services.player.progress(now).is_none() {
                 let next = self
                     .queue
@@ -1533,6 +1556,10 @@ fn load_failure(error: LoadError, config_path: &Path) -> String {
         LoadError::Failed(error) => format!("Playback could not start. {error}"),
         LoadError::Unavailable(reason) => format!("This Track cannot be played: {reason}"),
         LoadError::Changed(what) => deezer_changed(&what),
+        LoadError::Malformed(what) => format!(
+            "This Track cannot be played: {}",
+            deezer_changed_for_track(&what)
+        ),
         LoadError::SessionExpired => ARL_EXPIRED.to_owned(),
         LoadError::NoKey(KeyError {
             retrieval,
@@ -1559,6 +1586,14 @@ fn play_failure(error: &PlayError) -> String {
         PlayError::Undecodable(reason) => deezer_changed(reason),
         PlayError::Output(error) => format!("The sound card cannot play: {error}"),
     }
+}
+
+fn undecodable(reason: &str) -> String {
+    format!("its media cannot be decoded ({reason})")
+}
+
+fn deezer_changed_for_track(what: &str) -> String {
+    format!("Deezer changed something ({what}). Check for an update of odn.")
 }
 
 fn deezer_changed(what: &str) -> String {
