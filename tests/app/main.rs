@@ -10,6 +10,7 @@ mod arl_expiry;
 mod artist;
 mod cover;
 mod harness;
+mod library;
 mod listens;
 mod media_controls;
 mod mix;

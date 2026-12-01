@@ -7,6 +7,7 @@ mod cover;
 mod empty_state;
 mod footer;
 mod icons;
+mod library_popup;
 mod playback_screen;
 mod queue_popup;
 mod search_popup;

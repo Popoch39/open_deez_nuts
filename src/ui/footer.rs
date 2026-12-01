@@ -20,7 +20,7 @@ pub fn playback_keys(playing: bool, next: bool) -> Vec<KeyHint> {
         action: "Queue",
     };
     control_keys(playing, next)
-        .chain([queue, search_key(), quit_key()])
+        .chain([queue, library_key(), search_key(), quit_key()])
         .collect()
 }
 
@@ -71,6 +71,13 @@ fn control_keys(playing: bool, next: bool) -> impl Iterator<Item = KeyHint> {
         .flatten()
         .chain(next.then_some(skip))
         .chain([volume])
+}
+
+fn library_key() -> KeyHint {
+    KeyHint {
+        key: "b",
+        action: "Library",
+    }
 }
 
 fn search_key() -> KeyHint {
@@ -146,6 +153,31 @@ pub fn search_results_keys(enter: &'static str) -> Vec<KeyHint> {
             key: "q",
             action: "Quit",
         },
+    ]
+}
+
+/// `opened`: whether an entry's Tracks are shown, rather than the
+/// entries.
+pub fn library_keys(opened: bool) -> Vec<KeyHint> {
+    let (enter, escape) = if opened {
+        ("Play", "Back")
+    } else {
+        ("Open", "Close")
+    };
+    vec![
+        KeyHint {
+            key: "↑↓/jk",
+            action: "Select",
+        },
+        KeyHint {
+            key: "Enter",
+            action: enter,
+        },
+        KeyHint {
+            key: "Esc",
+            action: escape,
+        },
+        quit_key(),
     ]
 }
 

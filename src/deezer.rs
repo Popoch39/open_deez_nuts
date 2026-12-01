@@ -9,6 +9,8 @@ mod rate_limit;
 mod stream_cipher;
 mod stream_key;
 
+use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -41,7 +43,8 @@ const PLAYABLE_FROM: u64 = 128 * 1024;
 pub struct Endpoints {
     /// Official, unauthenticated API: catalogue, search, Covers.
     pub public_api: String,
-    /// Private web API: sign-in, Mix, track tokens, Listen reporting.
+    /// Private web API: sign-in, Mix, track tokens, Listen reporting, the
+    /// Library.
     pub private_api: String,
     /// Media service: turns track tokens into media URLs.
     pub media: String,
@@ -72,6 +75,10 @@ pub struct AlbumId(u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ArtistId(u64);
 
+/// Deezer's id of a Playlist. Deezer also stores the Favorites as one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PlaylistId(u64);
+
 impl TrackId {
     pub const fn new(id: u64) -> Self {
         Self(id)
@@ -93,6 +100,53 @@ impl fmt::Display for AlbumId {
 impl fmt::Display for ArtistId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(formatter)
+    }
+}
+
+impl fmt::Display for PlaylistId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+/// How many Tracks of the Favorites are asked for at once, as the web
+/// player does.
+const FAVORITES_BATCH: usize = 40;
+
+/// The Tracks the Listener marked as Favorites, by id only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FavoriteIds {
+    /// The playlist Deezer stores them in, which their Listens name.
+    pub playlist_id: PlaylistId,
+    /// Oldest Favorite first.
+    tracks: Vec<TrackId>,
+}
+
+impl FavoriteIds {
+    pub fn len(&self) -> usize {
+        self.tracks.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tracks.is_empty()
+    }
+
+    /// The ids in the batches their Tracks are to be asked for in, oldest
+    /// first as the web player asks.
+    pub fn batches(&self) -> impl Iterator<Item = &[TrackId]> {
+        self.tracks.chunks(FAVORITES_BATCH)
+    }
+
+    /// `tracks`, newest Favorite first, as Deezer lists the Favorites.
+    pub fn newest_first(&self, mut tracks: Vec<Track>) -> Vec<Track> {
+        let marked: HashMap<TrackId, usize> = self
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(order, id)| (*id, order))
+            .collect();
+        tracks.sort_by_key(|track| Reverse(marked.get(&track.id).copied()));
+        tracks
     }
 }
 
@@ -348,6 +402,8 @@ pub enum ListenContext {
     TopTracks { artist_id: ArtistId },
     /// From a Mix seeded by Track `seed_id`.
     Mix { seed_id: TrackId },
+    /// From the Favorites, stored by Deezer as Playlist `playlist_id`.
+    Favorites { playlist_id: PlaylistId },
 }
 
 /// Why a Listen could not be reported.
@@ -610,6 +666,28 @@ impl Deezer {
     {
         self.take_request_slots(1)?;
         Ok(self.private_api.mix(session, seed_id))
+    }
+
+    /// The ids of the Listener's Favorites.
+    pub fn favorite_ids(
+        &self,
+        session: &Session,
+    ) -> Result<impl Future<Output = Result<FavoriteIds, LoadError>> + Send + 'static, RateLimited>
+    {
+        self.take_request_slots(1)?;
+        Ok(self.private_api.favorite_ids(session))
+    }
+
+    /// The Tracks `ids` name, in that order: one of
+    /// [`FavoriteIds::batches`] at a time.
+    pub fn tracks(
+        &self,
+        session: &Session,
+        ids: &[TrackId],
+    ) -> Result<impl Future<Output = Result<Vec<Track>, LoadError>> + Send + 'static, RateLimited>
+    {
+        self.take_request_slots(1)?;
+        Ok(self.private_api.tracks(session, ids))
     }
 
     /// Takes a slot of the public API's own budget.

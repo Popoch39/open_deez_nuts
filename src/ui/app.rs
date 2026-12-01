@@ -21,6 +21,7 @@ use listen_reports::ListenReports;
 use queue_state::{QueueId, QueueState};
 
 use super::cover::{self, Cover};
+use super::library_popup::{LibraryAnswer, LibraryKey, LibraryPopup, LibraryRequest};
 use super::playback_screen::{self, NowPlaying};
 use super::queue_popup::QueuePopup;
 use super::search_popup::{CatalogueAnswer, CatalogueRequest, KeyOutcome, SearchId, SearchPopup};
@@ -82,6 +83,7 @@ enum Completion {
         seed: Track,
         tracks: Result<Vec<Track>, LoadError>,
     },
+    Library(LibraryRequest, Result<LibraryAnswer, LoadError>),
 }
 
 /// Identifies one Track load, so that a load overtaken by a later Enter is
@@ -203,6 +205,7 @@ pub struct App {
     account: Account,
     search: SearchPopup,
     queue_popup: QueuePopup,
+    library: LibraryPopup,
     visualizer: Visualizer,
     current: Option<Current>,
     queue: QueueState,
@@ -280,6 +283,7 @@ impl App {
             account: Account::signed_out(sign_in),
             search,
             queue_popup: QueuePopup::new(),
+            library: LibraryPopup::new(now),
             visualizer: Visualizer::new(),
             current: None,
             queue: QueueState::new(),
@@ -364,6 +368,24 @@ impl App {
                 KeyOutcome::Ignored => {}
             }
         }
+        if self.library.is_open() {
+            match self.library.handle_key(key, now) {
+                LibraryKey::Handled => return,
+                LibraryKey::PlayFavorites {
+                    playlist_id,
+                    tracks,
+                    start,
+                } => {
+                    let Some(track) = tracks.get(start).cloned() else {
+                        return;
+                    };
+                    let context = ListenContext::Favorites { playlist_id };
+                    self.start_queue(Queue::favorites(tracks, start), track, context, now);
+                    return;
+                }
+                LibraryKey::Ignored => {}
+            }
+        }
         if self.queue_popup.is_open() {
             let upcoming = self
                 .queue
@@ -379,12 +401,21 @@ impl App {
                 KeyCode::Char('q') => self.quit(),
                 KeyCode::Char('/') => {
                     self.queue_popup.close();
+                    self.library.close();
                     self.search.open();
+                }
+                KeyCode::Char('b') => {
+                    self.search.close();
+                    self.queue_popup.close();
+                    self.library.open(now);
                 }
                 KeyCode::Char(' ') => self.services.player.toggle_pause(now),
                 KeyCode::Char('n') => self.play_next(now),
                 KeyCode::Char('p') => self.previous(now),
-                KeyCode::Char('u') => self.queue_popup.open(),
+                KeyCode::Char('u') => {
+                    self.library.close();
+                    self.queue_popup.open();
+                }
                 KeyCode::Left | KeyCode::Char('h') => self.seek(Direction::Backward, now),
                 KeyCode::Right | KeyCode::Char('l') => self.seek(Direction::Forward, now),
                 KeyCode::Char('+') => {
@@ -639,6 +670,7 @@ impl App {
                     seed,
                     tracks,
                 } => self.mix_arrived(queue, seed, tracks),
+                Completion::Library(request, answer) => self.library_answered(&request, answer),
             }
         }
         let now = self.services.clock.now();
@@ -656,6 +688,7 @@ impl App {
         self.start_due_preview_cover(now);
         self.start_due_search(now);
         self.start_due_catalogue_requests(now);
+        self.start_due_library_requests(now);
         self.show_on_media_controls(now);
     }
 
@@ -767,6 +800,51 @@ impl App {
             answer => answer,
         };
         self.search.receive_answer(answer);
+    }
+
+    /// Sends what the Library popup waits on.
+    fn start_due_library_requests(&mut self, now: Instant) {
+        let offline_until = self.offline_until(now);
+        while let Some(request) = self.library.due_request(now) {
+            let Some(session) = self.account.session() else {
+                return;
+            };
+            match library_request(&self.services.deezer, session, offline_until, now, &request) {
+                Ok(work) => {
+                    self.library.request_sent(&request);
+                    self.spawn(work);
+                }
+                Err(retry_at) => self.library.request_postponed(&request, retry_at),
+            }
+        }
+    }
+
+    fn library_answered(
+        &mut self,
+        request: &LibraryRequest,
+        answer: Result<LibraryAnswer, LoadError>,
+    ) {
+        let now = self.services.clock.now();
+        let answer = match answer {
+            Err(LoadError::SessionExpired) => {
+                // Asked for again once there is a session Deezer accepts.
+                self.library.request_postponed(request, now);
+                self.session_expired(now);
+                return;
+            }
+            Err(LoadError::Failed(deezer::Error::Unreachable(_))) => {
+                let retry_at = self.network_lost(now);
+                self.library.request_postponed(request, retry_at);
+                return;
+            }
+            Ok(LibraryAnswer::Tracks(tracks)) => {
+                Ok(LibraryAnswer::Tracks(self.known_unplayable(tracks)))
+            }
+            Ok(answer) => Ok(answer),
+            Err(error) => Err(library_failure(error)),
+        };
+        self.connection = Connection::Online;
+        self.library.receive(request, answer, now);
     }
 
     /// Fetches the Cover of the current Track unless it is the one held, and
@@ -1526,7 +1604,7 @@ impl App {
         let next = self.queue.next();
         let offline = matches!(self.connection, Connection::Offline { .. });
         playback_screen::render(frame, main, now_playing.as_ref(), next);
-        if self.search.is_open() || self.queue_popup.is_open() {
+        if self.search.is_open() || self.queue_popup.is_open() || self.library.is_open() {
             theme::dim(frame.buffer_mut(), main, accent);
         }
         // Drawn over the dimming: what they report happened on its own, and
@@ -1545,6 +1623,9 @@ impl App {
         let key_hints = if self.search.is_open() {
             self.search.render(frame, main, accent, playing, now);
             self.search.key_hints()
+        } else if self.library.is_open() {
+            self.library.render(frame, main, accent, playing);
+            self.library.key_hints()
         } else if self.queue_popup.is_open() {
             let upcoming: Vec<_> = self
                 .queue
@@ -1623,6 +1704,36 @@ fn catalogue_request(
     })
 }
 
+/// Sends `request` as `send_due` does, its answer to be handed back as a
+/// Completion.
+fn library_request(
+    deezer: &Deezer,
+    session: &Session,
+    offline_until: Option<Instant>,
+    now: Instant,
+    request: &LibraryRequest,
+) -> Result<Work, Instant> {
+    send_due(offline_until, now, || {
+        let request = request.clone();
+        Ok(match &request {
+            LibraryRequest::FavoriteIds(_) => {
+                let ids = deezer.favorite_ids(session)?;
+                Box::pin(async move {
+                    let answer = ids.await.map(LibraryAnswer::FavoriteIds);
+                    Completion::Library(request, answer)
+                }) as Work
+            }
+            LibraryRequest::FavoriteTracks { ids, .. } => {
+                let tracks = deezer.tracks(session, ids)?;
+                Box::pin(async move {
+                    let answer = tracks.await.map(LibraryAnswer::Tracks);
+                    Completion::Library(request, answer)
+                })
+            }
+        })
+    })
+}
+
 /// What to tell the Listener when a Track's media could not be loaded.
 fn load_failure(error: LoadError, config_path: &Path) -> String {
     match error {
@@ -1651,6 +1762,17 @@ fn load_failure(error: LoadError, config_path: &Path) -> String {
                 "Deezer changed its web player: the decryption key could not be retrieved ({retrieval}). {remedy}"
             )
         }
+    }
+}
+
+/// What to tell the Listener when the Library could not be loaded.
+fn library_failure(error: LoadError) -> String {
+    match error {
+        LoadError::Failed(error) => error.to_string(),
+        LoadError::Unavailable(reason) => reason,
+        LoadError::Changed(what) | LoadError::Malformed(what) => deezer_changed_for_track(&what),
+        LoadError::SessionExpired => ARL_EXPIRED.to_owned(),
+        LoadError::NoKey(error) => error.retrieval,
     }
 }
 

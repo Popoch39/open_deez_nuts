@@ -11,8 +11,8 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Arl, CoverId, Error, Listen, ListenContext, LoadError, MixPayload, ReportError, Session,
-    SignInError, Track, TrackId,
+    Arl, CoverId, Error, FavoriteIds, Listen, ListenContext, LoadError, MixPayload, PlaylistId,
+    ReportError, Session, SignInError, Track, TrackId,
 };
 
 pub struct PrivateApi {
@@ -121,6 +121,51 @@ impl PrivateApi {
             .json(&MixRequest {
                 sng_id: seed_id.to_string(),
                 start_with_input_track: false,
+            });
+        async move {
+            let response: GatewayReply<ListData> =
+                request.send().await?.error_for_status()?.json().await?;
+            response
+                .into_results()?
+                .data
+                .into_iter()
+                .map(TrackData::into_track)
+                .collect()
+        }
+    }
+
+    /// The ids of the Listener's Favorites, all in one call.
+    pub fn favorite_ids(
+        &self,
+        session: &Session,
+    ) -> impl Future<Output = Result<FavoriteIds, LoadError>> + Send + 'static {
+        // Without the checksum of an earlier answer, the gateway always
+        // sends the whole list.
+        let request = self
+            .gateway("song.getFavoriteIds", &session.api_token)
+            .header(COOKIE, session.cookie())
+            .json(&FavoriteIdsRequest {
+                start: 0,
+                nb: 10_000,
+            });
+        async move {
+            let response: GatewayReply<FavoriteIdsData> =
+                request.send().await?.error_for_status()?.json().await?;
+            response.into_results()?.into_favorite_ids()
+        }
+    }
+
+    /// The Tracks `ids` name, in that order.
+    pub fn tracks(
+        &self,
+        session: &Session,
+        ids: &[TrackId],
+    ) -> impl Future<Output = Result<Vec<Track>, LoadError>> + Send + 'static {
+        let request = self
+            .gateway("song.getListData", &session.api_token)
+            .header(COOKIE, session.cookie())
+            .json(&TracksRequest {
+                sng_ids: ids.iter().map(TrackId::to_string).collect(),
             });
         async move {
             let response: GatewayReply<ListData> =
@@ -315,6 +360,9 @@ impl ListenContextRecord {
             ListenContext::Album { album_id } => ("album_page", album_id.to_string()),
             ListenContext::TopTracks { artist_id } => ("artist_top", artist_id.to_string()),
             ListenContext::Mix { seed_id } => ("track_mix_contextual", seed_id.to_string()),
+            // The web player has no type of its own for the Favorites: it
+            // reports them as the playlist they are stored in.
+            ListenContext::Favorites { playlist_id } => ("playlist_page", playlist_id.to_string()),
         };
         Self { t, id }
     }
@@ -385,6 +433,52 @@ struct ListData {
     data: Vec<TrackData>,
 }
 
+/// Ids as strings, as the web player sends them.
+#[derive(Serialize)]
+struct TracksRequest {
+    sng_ids: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct FavoriteIdsRequest {
+    start: u32,
+    nb: u32,
+}
+
+#[derive(Deserialize)]
+struct FavoriteIdsData {
+    data: Vec<FavoriteRecord>,
+    playlist_id: String,
+}
+
+#[derive(Deserialize)]
+struct FavoriteRecord {
+    #[serde(rename = "SNG_ID")]
+    id: String,
+    /// Unix seconds.
+    #[serde(rename = "DATE_FAVORITE")]
+    marked: u64,
+}
+
+impl FavoriteIdsData {
+    fn into_favorite_ids(mut self) -> Result<FavoriteIds, LoadError> {
+        let changed =
+            || LoadError::Changed("the Favorites are not described as expected".to_owned());
+        // Deezer lists them oldest first, but its order is not promised.
+        self.data.sort_by_key(|favorite| favorite.marked);
+        let tracks = self
+            .data
+            .into_iter()
+            .map(|favorite| favorite.id.parse().map(TrackId))
+            .collect::<Result<_, _>>()
+            .map_err(|_| changed())?;
+        Ok(FavoriteIds {
+            playlist_id: PlaylistId(self.playlist_id.parse().map_err(|_| changed())?),
+            tracks,
+        })
+    }
+}
+
 #[derive(Serialize)]
 struct MixRequest {
     /// A string, as the web player sends it.
@@ -418,8 +512,7 @@ struct TrackData {
 
 impl TrackData {
     fn into_track(self) -> Result<Track, LoadError> {
-        let changed =
-            || LoadError::Changed("a Track of a Mix is not described as expected".to_owned());
+        let changed = || LoadError::Changed("a Track is not described as expected".to_owned());
         let (Some(id), Some(title), Some(artist), Some(album), Some(duration)) =
             (self.id, self.title, self.artist, self.album, self.duration)
         else {
