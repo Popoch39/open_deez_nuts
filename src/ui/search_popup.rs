@@ -138,7 +138,7 @@ enum View {
 
 struct ArtistView {
     artist: Artist,
-    /// The Artist's picture, once asked for.
+    /// The Artist's Picture, once asked for.
     picture: Option<Cover>,
     top_tracks: Pending<Vec<Track>>,
     albums: Pending<Vec<Album>>,
@@ -560,9 +560,10 @@ impl SearchPopup {
         }
     }
 
-    /// The image for the header of the view on top, if it is to be asked
-    /// for now. Only opened views have one: result rows carry no image.
-    pub fn due_header_image(&self) -> Option<&CoverId> {
+    /// The Cover for the header of the view on top, if it is to be asked
+    /// for now: an Album's, or an Artist's Picture drawn as one. Only opened
+    /// views have one: result rows carry none.
+    pub fn due_header_cover(&self) -> Option<&CoverId> {
         match self.views.last()? {
             View::Artist(view) if view.picture.is_none() => view.artist.picture.as_ref(),
             View::Album(view) if view.cover.is_none() => view.album.cover.as_ref(),
@@ -570,8 +571,8 @@ impl SearchPopup {
         }
     }
 
-    /// Records that the due header image was asked for.
-    pub fn header_image_sent(&mut self) {
+    /// Records that the due header Cover was asked for.
+    pub fn header_cover_sent(&mut self) {
         match self.views.last_mut() {
             Some(View::Artist(view)) => {
                 view.picture = view.artist.picture.clone().map(Cover::loading)
@@ -581,9 +582,9 @@ impl SearchPopup {
         }
     }
 
-    /// Hands image `id` to the opened views waiting for it; `None` when it
+    /// Hands Cover `id` to the opened views waiting for it; `None` when it
     /// could not be had.
-    pub fn header_image_arrived(
+    pub fn header_cover_arrived(
         &mut self,
         id: &CoverId,
         image: Option<&image::DynamicImage>,
@@ -961,25 +962,25 @@ impl AlbumView {
     }
 }
 
-/// Rows of an opened Artist's or Album's header: enough for the image to
+/// Rows of an opened Artist's or Album's header: enough for the Cover to
 /// be recognised while leaving most of the popup to the list below.
 const HEADER_HEIGHT: u16 = 6;
 
-/// The image, or its placeholder, then the card beside it.
+/// The Cover, or its placeholder, then the card beside it.
 fn render_header(
     frame: &mut Frame,
     area: Rect,
-    image: Option<&Cover>,
+    cover: Option<&Cover>,
     [name, details]: [Line<'static>; 2],
 ) {
     // Terminal cells are about twice as tall as wide: this keeps it square.
-    let [image_area, _, card_area] = Layout::horizontal([
+    let [cover_area, _, card_area] = Layout::horizontal([
         Constraint::Length(HEADER_HEIGHT * 2),
         Constraint::Length(1),
         Constraint::Fill(1),
     ])
     .areas(area);
-    cover::render(frame, image_area, image);
+    cover::render(frame, cover_area, cover);
     let [card_area] = Layout::vertical([Constraint::Length(CARD_HEIGHT)])
         .flex(Flex::Center)
         .areas(card_area);

@@ -77,10 +77,10 @@ pub struct Track {
 pub struct MixPayload(serde_json::Map<String, serde_json::Value>);
 
 /// How Deezer names a Cover on its image CDN, the same for every size. An
-/// Artist's picture is named the same way and drawn as a Cover is.
+/// Artist's Picture is named the same way and drawn as a Cover is.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CoverId {
-    /// The CDN folder the image is in: Covers and Artist pictures each have
+    /// The CDN folder the image is in: Covers and Pictures each have
     /// their own.
     folder: &'static str,
     name: String,
@@ -94,7 +94,7 @@ impl CoverId {
         Self::in_folder("cover", text)
     }
 
-    /// The Artist picture named `text`, under the same conditions.
+    /// The Picture named `text`, under the same conditions.
     pub fn of_artist(text: &str) -> Option<Self> {
         Self::in_folder("artist", text)
     }
@@ -129,7 +129,7 @@ pub struct Artist {
     pub id: u64,
     pub name: String,
     pub album_count: u32,
-    /// Their picture, when Deezer has one.
+    /// Their Picture, when Deezer has one.
     pub picture: Option<CoverId>,
 }
 

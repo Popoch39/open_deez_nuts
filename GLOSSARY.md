@@ -32,6 +32,10 @@ _Avoid_: Release, record
 The artwork image of an Album, shown for the Track being played.
 _Avoid_: Artwork, album art, thumbnail
 
+**Picture**:
+The photo of an Artist, shown at the head of their page and drawn the way a Cover is.
+_Avoid_: Image, avatar, header image
+
 **Top Tracks**:
 An Artist's most popular Tracks as ranked by Deezer; what plays when an Artist is started.
 _Avoid_: Best of, hits
