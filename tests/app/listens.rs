@@ -9,8 +9,8 @@ use crate::playing::{
     serve_track,
 };
 use crate::support::{
-    CLOCK_START_UNIX_SECONDS, Harness, SESSION_COOKIE, TEST_ARL, Upstream, read_fixture,
-    synthetic_media, synthetic_mp3,
+    ACCOUNT_CALL, CLOCK_START_UNIX_SECONDS, Harness, SESSION_COOKIE, TEST_ARL, Upstream,
+    read_fixture, synthetic_media, synthetic_mp3,
 };
 
 /// The gateway call that reports a Listen, as the Deezer layer sends it.
@@ -322,11 +322,13 @@ fn a_track_that_never_started_playing_is_not_reported() {
 fn a_report_deezer_refuses_does_not_interrupt_playback() {
     let mut harness = Harness::launch();
     let media = serve_track(&harness);
-    harness.deezer().serve(
+    // A refusal other than for a stale session, which would be retried.
+    // Derived from the recorded stale-session one.
+    harness.deezer().serve_body(
         Upstream::PrivateApi,
         "POST",
         LISTEN_CALL,
-        "private_api/gw_error_invalid_api_token.json",
+        br#"{"error": {"LISTEN_REFUSED": "Refused"}, "payload": null, "results": {}}"#.to_vec(),
     );
     play_first_result(&mut harness);
     harness.advance(Duration::from_secs(2));
@@ -380,4 +382,43 @@ fn a_listen_beyond_the_rate_limit_waits_for_its_turn_instead_of_being_dropped() 
     let listens = listens(&harness);
     assert_eq!(listens.len(), 2, "{listens:?}");
     assert_eq!(listens[1]["lt"], 2);
+}
+
+#[test]
+fn a_listen_refused_for_a_stale_session_is_reported_again_once_the_session_is_renewed() {
+    let mut harness = Harness::launch();
+    serve_track(&harness);
+    harness.deezer().serve(
+        Upstream::PrivateApi,
+        "POST",
+        LISTEN_CALL,
+        "private_api/gw_error_invalid_api_token.json",
+    );
+    harness
+        .deezer()
+        .hold(Upstream::PrivateApi, "POST", ACCOUNT_CALL);
+    play_first_result(&mut harness);
+
+    harness.advance(Duration::from_secs(TRACK_SECONDS as u64 + 1));
+    assert_eq!(listens(&harness).len(), 1);
+
+    // The renewed session is accepted.
+    accept_listens(&harness);
+    harness
+        .deezer()
+        .release(Upstream::PrivateApi, "POST", ACCOUNT_CALL);
+    harness.advance(Duration::from_secs(10));
+
+    let account_checks = harness
+        .deezer()
+        .requests(Upstream::PrivateApi)
+        .iter()
+        .filter(|request| request.target == ACCOUNT_CALL)
+        .count();
+    assert_eq!(account_checks, 2);
+    let listens = listens(&harness);
+    assert_eq!(listens.len(), 2, "{listens:?}");
+    assert_eq!(listens[1]["media"]["id"], TRACK_ID.to_string());
+    assert_eq!(listens[1]["lt"], TRACK_SECONDS);
+    assert_eq!(listens[1]["ts_listen"], listens[0]["ts_listen"]);
 }

@@ -10,7 +10,9 @@ use reqwest::header::{CONTENT_TYPE, COOKIE, SET_COOKIE};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
-use super::{Arl, CoverId, Error, Listen, ListenContext, LoadError, Session, SignInError, Track};
+use super::{
+    Arl, CoverId, Error, Listen, ListenContext, LoadError, ReportError, Session, SignInError, Track,
+};
 
 pub struct PrivateApi {
     http: reqwest::Client,
@@ -81,7 +83,7 @@ impl PrivateApi {
         &self,
         session: &Session,
         listen: &Listen,
-    ) -> impl Future<Output = Result<(), Error>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), ReportError>> + Send + 'static {
         let request = self
             .gateway("log.listen", &session.api_token)
             .header(COOKIE, session.cookie())
@@ -89,14 +91,21 @@ impl PrivateApi {
                 params: ListenParams::new(listen),
             });
         async move {
-            let response: GatewayReply<IgnoredAny> =
-                request.send().await?.error_for_status()?.json().await?;
+            let response = async {
+                let response: GatewayReply<IgnoredAny> =
+                    request.send().await?.error_for_status()?.json().await?;
+                Ok::<_, Error>(response)
+            };
+            let response = response.await.map_err(ReportError::Failed)?;
+            if response.session_refused() {
+                return Err(ReportError::SessionExpired);
+            }
             match response.refusal() {
                 None => Ok(()),
-                Some(errors) if errors.is_empty() => {
-                    Err(Error::Refused("no reason given".to_owned()))
-                }
-                Some(errors) => Err(Error::Refused(errors.join(", "))),
+                Some(errors) if errors.is_empty() => Err(ReportError::Failed(Error::Refused(
+                    "no reason given".to_owned(),
+                ))),
+                Some(errors) => Err(ReportError::Failed(Error::Refused(errors.join(", ")))),
             }
         }
     }

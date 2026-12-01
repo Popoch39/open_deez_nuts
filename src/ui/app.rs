@@ -21,7 +21,7 @@ use crate::arl_store::ArlStore;
 use crate::clock::Clock;
 use crate::deezer::{
     self, Album, Arl, Artist, ConfiguredKey, CoverId, Deezer, KeyError, Listen, ListenContext,
-    LoadError, LoadedTrack, Quality, Session, SignInError, Track,
+    LoadError, LoadedTrack, Quality, ReportError, Session, SignInError, Track,
 };
 use crate::player::{PlayError, Player, Volume};
 use crate::queue::Queue;
@@ -59,7 +59,9 @@ enum Completion {
     SignIn(Result<Session, SignInError>),
     Renewal(Result<Session, SignInError>),
     TrackLoaded(LoadId, Result<LoadedTrack, LoadError>),
-    ListenReported,
+    /// Carries the Listen back when Deezer did not count it for a stale
+    /// session.
+    ListenReported(Option<Listen>),
     /// `None` when the Cover could not be fetched or decoded.
     Cover(CoverId, Option<image::DynamicImage>),
     Mix {
@@ -591,7 +593,7 @@ impl App {
                 Completion::SignIn(verdict) => self.sign_in_finished(verdict),
                 Completion::Renewal(verdict) => self.renewal_finished(verdict),
                 Completion::TrackLoaded(load, loaded) => self.track_loaded(load, loaded),
-                Completion::ListenReported => self.listens_in_flight -= 1,
+                Completion::ListenReported(refused) => self.listen_reported(refused),
                 Completion::Cover(id, image) => self.cover_arrived(&id, image),
                 Completion::Mix {
                     queue,
@@ -1348,8 +1350,9 @@ impl App {
         while let Some(listen) = self.pending_listens.front() {
             match self.services.deezer.report_listen(session, listen) {
                 Ok(request) => {
-                    self.pending_listens.pop_front();
-                    requests.push(request);
+                    if let Some(listen) = self.pending_listens.pop_front() {
+                        requests.push((listen, request));
+                    }
                 }
                 Err(limited) => {
                     self.listens_postponed_until = Some(now + limited.retry_after);
@@ -1357,15 +1360,29 @@ impl App {
                 }
             }
         }
-        for request in requests {
+        for (listen, request) in requests {
             self.listens_in_flight += 1;
             self.spawn(async move {
                 // A failed report must not interrupt the music, and is not
                 // retried: Deezer may have counted it even if its answer was
                 // lost, and a Listen counted twice is as wrong as one missed.
-                let _ = request.await;
-                Completion::ListenReported
+                // Only a stale session is known to keep it from counting.
+                let refused = match request.await {
+                    Err(ReportError::SessionExpired) => Some(listen),
+                    Ok(()) | Err(ReportError::Failed(_)) => None,
+                };
+                Completion::ListenReported(refused)
             });
+        }
+    }
+
+    /// A Listen refused for a stale session goes first once the session is
+    /// renewed, since every Listen must reach Deezer (ADR 0002).
+    fn listen_reported(&mut self, refused: Option<Listen>) {
+        self.listens_in_flight -= 1;
+        if let Some(listen) = refused {
+            self.pending_listens.push_front(listen);
+            self.session_expired(self.services.clock.now());
         }
     }
 

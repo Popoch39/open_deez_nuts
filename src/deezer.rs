@@ -284,6 +284,16 @@ pub enum ListenContext {
     Search { query: String },
 }
 
+/// Why a Listen could not be reported.
+#[derive(Debug)]
+pub enum ReportError {
+    /// Deezer could not be reached, or refused the Listen itself.
+    Failed(Error),
+    /// Deezer no longer accepts the session, so it did not count the Listen:
+    /// it is to be reported again once the session is renewed.
+    SessionExpired,
+}
+
 /// The request was not sent, to stay within the client-side rate limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RateLimited {
@@ -480,7 +490,7 @@ impl Deezer {
         &self,
         session: &Session,
         listen: &Listen,
-    ) -> Result<impl Future<Output = Result<(), Error>> + Send + 'static, RateLimited> {
+    ) -> Result<impl Future<Output = Result<(), ReportError>> + Send + 'static, RateLimited> {
         self.take_request_slots(1)?;
         Ok(self.private_api.report_listen(session, listen))
     }
