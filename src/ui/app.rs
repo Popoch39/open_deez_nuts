@@ -246,7 +246,9 @@ pub struct App {
     /// Until when the rate limit holds pending Listens back.
     listens_postponed_until: Option<Instant>,
     listens_in_flight: usize,
-    completions: (Sender<Completion>, Receiver<Completion>),
+    /// Where background work hands its Completion back.
+    completion_sender: Sender<Completion>,
+    completions: Receiver<Completion>,
     in_flight_requests: usize,
     /// Why the volume could not be read or saved, for the Listener.
     volume_problem: Option<String>,
@@ -281,6 +283,7 @@ impl App {
                 ));
             }
         }
+        let (completion_sender, completions) = channel();
         Self {
             services,
             account: Account::SignedOut(sign_in),
@@ -303,7 +306,8 @@ impl App {
             pending_listens: VecDeque::new(),
             listens_postponed_until: None,
             listens_in_flight: 0,
-            completions: channel(),
+            completion_sender,
+            completions,
             in_flight_requests: 0,
             volume_problem,
             quit: false,
@@ -609,7 +613,7 @@ impl App {
     /// Applies the background work that has finished and starts the work
     /// that has become due. Called on every frame.
     pub fn update(&mut self) {
-        while let Ok(completion) = self.completions.1.try_recv() {
+        while let Ok(completion) = self.completions.try_recv() {
             self.in_flight_requests -= 1;
             match completion {
                 Completion::Search(search, result) => self.search_finished(search, result),
@@ -1470,7 +1474,7 @@ impl App {
     }
 
     fn spawn(&mut self, work: impl Future<Output = Completion> + Send + 'static) {
-        let completions = self.completions.0.clone();
+        let completions = self.completion_sender.clone();
         self.in_flight_requests += 1;
         self.services.runtime.spawn(async move {
             // The receiver only goes away with the App, when nobody is left

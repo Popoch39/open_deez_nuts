@@ -1,5 +1,7 @@
 //! The accent colour, taken from the Cover of what is playing.
 
+use std::ops::RangeInclusive;
+
 use image::DynamicImage;
 use ratatui::style::Color;
 
@@ -14,8 +16,8 @@ const MIN_CHROMA: f32 = 0.1;
 /// Hue buckets of 15 degrees: wide enough that one colour lands in one
 /// bucket, narrow enough that distinct colours do not mix.
 const HUE_BUCKETS: usize = 24;
-const LIGHTNESS: (f32, f32) = (0.6, 0.8);
-const SATURATION: (f32, f32) = (0.45, 0.9);
+const LIGHTNESS: RangeInclusive<f32> = 0.6..=0.8;
+const SATURATION: RangeInclusive<f32> = 0.45..=0.9;
 /// WCAG AA for normal text, against the Tokyo Night background.
 const MIN_CONTRAST: f32 = 4.5;
 
@@ -24,37 +26,44 @@ const MIN_CONTRAST: f32 = 4.5;
 /// background. A Cover with no colour to speak of keeps the default accent.
 pub fn accent_of(cover: &DynamicImage) -> Color {
     let sample = cover.thumbnail(SAMPLE_SIZE, SAMPLE_SIZE).to_rgb8();
-    let mut buckets = [([0.0_f32; 3], 0_u32); HUE_BUCKETS];
+    let mut buckets = [HueBucket::default(); HUE_BUCKETS];
     for pixel in sample.pixels() {
         let color = pixel.0.map(|channel| f32::from(channel) / 255.0);
         let Some(hue) = hue_of(color) else {
             continue;
         };
         let bucket = &mut buckets[(hue / 360.0 * HUE_BUCKETS as f32) as usize % HUE_BUCKETS];
-        for (sum, channel) in bucket.0.iter_mut().zip(color) {
+        for (sum, channel) in bucket.sums.iter_mut().zip(color) {
             *sum += channel;
         }
-        bucket.1 += 1;
+        bucket.count += 1;
     }
-    let Some((sums, count)) = buckets
+    let Some(HueBucket { sums, count }) = buckets
         .into_iter()
-        .filter(|&(_, count)| count > 0)
-        .max_by_key(|&(_, count)| count)
+        .filter(|bucket| bucket.count > 0)
+        .max_by_key(|bucket| bucket.count)
     else {
         return theme::DEFAULT_ACCENT;
     };
     let mean = sums.map(|sum| sum / count as f32);
     let (hue, saturation, lightness) = hsl(mean);
-    let saturation = saturation.clamp(SATURATION.0, SATURATION.1);
-    let mut lightness = lightness.clamp(LIGHTNESS.0, LIGHTNESS.1);
+    let saturation = saturation.clamp(*SATURATION.start(), *SATURATION.end());
+    let mut lightness = lightness.clamp(*LIGHTNESS.start(), *LIGHTNESS.end());
     let mut accent = to_bytes(rgb(hue, saturation, lightness));
     // Some hues, blue above all, are too dark at the lowest lightness.
-    while contrast_with_background(accent) < MIN_CONTRAST && lightness < LIGHTNESS.1 {
-        lightness = (lightness + 0.01).min(LIGHTNESS.1);
+    while contrast_with_background(accent) < MIN_CONTRAST && lightness < *LIGHTNESS.end() {
+        lightness = (lightness + 0.01).min(*LIGHTNESS.end());
         accent = to_bytes(rgb(hue, saturation, lightness));
     }
     let [red, green, blue] = accent;
     Color::Rgb(red, green, blue)
+}
+
+/// The pixels of one hue range: the sum of their colours, and how many.
+#[derive(Clone, Copy, Default)]
+struct HueBucket {
+    sums: [f32; 3],
+    count: u32,
 }
 
 /// Hue in degrees, or `None` for a colour too close to grey to have one.
