@@ -11,11 +11,11 @@ use crate::playing::{TRACK_ID, TRACK_SECONDS, play_first_result, serve_track};
 use crate::support::{Harness, Upstream, read_fixture};
 
 /// What the Cover of [`TRACK_ID`] is called on Deezer's image CDN.
-const PICTURE: &str = "0123456789abcdef0123456789abcdef";
-const RED: [u8; 3] = [200, 30, 60];
-const BLUE: [u8; 3] = [20, 60, 210];
+pub(crate) const PICTURE: &str = "0123456789abcdef0123456789abcdef";
+pub(crate) const RED: [u8; 3] = [200, 30, 60];
+pub(crate) const BLUE: [u8; 3] = [20, 60, 210];
 /// The Cover named by the recorded Mix for its first Track, Aerodynamic.
-const AERODYNAMIC_PICTURE: &str = "5718f7c81c27e0b2417e2a4c45224f8a";
+pub(crate) const AERODYNAMIC_PICTURE: &str = "5718f7c81c27e0b2417e2a4c45224f8a";
 /// What stands in for a Cover there is none of to show.
 const PLACEHOLDER: &str = "\u{f0025}";
 /// More cells than any text on the playback screen paints, fewer than the
@@ -29,7 +29,7 @@ fn cover_target(picture: &str) -> String {
 }
 
 /// A Cover of a single colour, encoded as Deezer's CDN would serve it.
-fn cover_of(color: [u8; 3]) -> Vec<u8> {
+pub(crate) fn cover_of(color: [u8; 3]) -> Vec<u8> {
     let image = image::RgbImage::from_pixel(32, 32, image::Rgb(color));
     let mut encoded = std::io::Cursor::new(Vec::new());
     image
@@ -40,7 +40,7 @@ fn cover_of(color: [u8; 3]) -> Vec<u8> {
 
 /// The search answer of [`serve_track`], with the first Track's Album
 /// naming its Cover `picture`, as recorded answers do.
-fn serve_search_with_cover(harness: &Harness, picture: &str) {
+pub(crate) fn serve_search_with_cover(harness: &Harness, picture: &str) {
     let mut search: serde_json::Value =
         serde_json::from_slice(&read_fixture("public_api/search_track.json"))
             .expect("JSON fixture");
@@ -55,7 +55,7 @@ fn serve_search_with_cover(harness: &Harness, picture: &str) {
     );
 }
 
-fn serve_cover(harness: &Harness, picture: &str, color: [u8; 3]) {
+pub(crate) fn serve_cover(harness: &Harness, picture: &str, color: [u8; 3]) {
     harness.deezer().serve_body(
         Upstream::Images,
         "GET",

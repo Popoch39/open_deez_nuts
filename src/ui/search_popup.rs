@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Flex, Layout, Position, Rect};
+use ratatui::style::Color;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 
@@ -397,7 +398,8 @@ impl SearchPopup {
         SearchId(self.latest.0 + 1)
     }
 
-    pub fn render(&self, frame: &mut Frame, area: Rect) {
+    /// `accent` marks the selected result.
+    pub fn render(&self, frame: &mut Frame, area: Rect, accent: Color) {
         let [popup] = Layout::horizontal([Constraint::Percentage(70)])
             .flex(Flex::Center)
             .areas(area);
@@ -416,7 +418,7 @@ impl SearchPopup {
         let inner = block.inner(popup);
         frame.render_widget(block, popup);
         if let Some(view) = &self.album {
-            view.render(frame, inner);
+            view.render(frame, inner, accent);
             return;
         }
 
@@ -427,7 +429,7 @@ impl SearchPopup {
         ])
         .areas(inner);
         self.render_field(frame, field);
-        self.render_results(frame, results);
+        self.render_results(frame, results, accent);
     }
 
     fn render_field(&self, frame: &mut Frame, area: Rect) {
@@ -446,7 +448,7 @@ impl SearchPopup {
         frame.set_cursor_position(Position::new(cursor_x.min(area.right()), area.y));
     }
 
-    fn render_results(&self, frame: &mut Frame, area: Rect) {
+    fn render_results(&self, frame: &mut Frame, area: Rect, accent: Color) {
         let lines = match &self.results {
             Results::Idle => Vec::new(),
             Results::Loading => SKELETON_WIDTHS
@@ -454,7 +456,7 @@ impl SearchPopup {
                 .flat_map(|&(name, details)| skeleton_card(name, details))
                 .collect(),
             Results::Loaded { tracks, albums } => {
-                self.render_loaded(frame, area, tracks, albums);
+                self.render_loaded(frame, area, accent, tracks, albums);
                 return;
             }
             Results::Failed(message) => vec![Line::styled(
@@ -476,7 +478,14 @@ impl SearchPopup {
     }
 
     /// The Tracks, then the Albums, each under a heading.
-    fn render_loaded(&self, frame: &mut Frame, area: Rect, tracks: &[Track], albums: &Albums) {
+    fn render_loaded(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        accent: Color,
+        tracks: &[Track],
+        albums: &Albums,
+    ) {
         let mut lines = vec![heading("Tracks")];
         let mut selection_end = 0;
         if tracks.is_empty() {
@@ -484,7 +493,7 @@ impl SearchPopup {
         }
         for (index, track) in tracks.iter().enumerate() {
             let selected = index == self.selected;
-            lines.extend(track_card(track, selected));
+            lines.extend(track_card(track, selected.then_some(accent)));
             if selected {
                 selection_end = lines.len();
             }
@@ -501,7 +510,7 @@ impl SearchPopup {
             Albums::Loaded(albums) => {
                 for (index, album) in albums.iter().enumerate() {
                     let selected = tracks.len() + index == self.selected;
-                    lines.extend(album_card(album, selected));
+                    lines.extend(album_card(album, selected.then_some(accent)));
                     if selected {
                         selection_end = lines.len();
                     }
@@ -554,14 +563,14 @@ impl AlbumView {
     }
 
     /// The Album's name and details, then its Tracks in order.
-    fn render(&self, frame: &mut Frame, area: Rect) {
+    fn render(&self, frame: &mut Frame, area: Rect, accent: Color) {
         let [header, _, list] = Layout::vertical([
             Constraint::Length(CARD_HEIGHT),
             Constraint::Length(1),
             Constraint::Fill(1),
         ])
         .areas(area);
-        let [name, details] = album_card(&self.album, false);
+        let [name, details] = album_card(&self.album, None);
         frame.render_widget(Paragraph::new(vec![name, details]), header);
         let lines = match &self.tracks {
             AlbumTracks::Due(_) | AlbumTracks::Sent => SKELETON_WIDTHS
@@ -577,7 +586,11 @@ impl AlbumView {
                     .iter()
                     .enumerate()
                     .flat_map(|(index, track)| {
-                        album_track_card(index + 1, track, index == self.selected)
+                        album_track_card(
+                            index + 1,
+                            track,
+                            (index == self.selected).then_some(accent),
+                        )
                     })
                     .collect();
                 let selection_end = (self.selected + 1) * usize::from(CARD_HEIGHT);
@@ -610,7 +623,8 @@ fn empty_section(kind: &str, searched: &str) -> Line<'static> {
 pub(super) const CARD_HEIGHT: u16 = 2;
 
 /// Two lines: the name in bold, then the Artist, Album and duration dimmed.
-pub(super) fn track_card(track: &Track, selected: bool) -> [Line<'_>; 2] {
+/// `selected`: the accent it is marked with when it is the selected one.
+pub(super) fn track_card(track: &Track, selected: Option<Color>) -> [Line<'_>; 2] {
     let details = format!(
         "{} · {} · {}",
         track.artist,
@@ -621,7 +635,7 @@ pub(super) fn track_card(track: &Track, selected: bool) -> [Line<'_>; 2] {
 }
 
 /// A Track within its Album: its number on the Album, and no Album name.
-fn album_track_card(number: usize, track: &Track, selected: bool) -> [Line<'static>; 2] {
+fn album_track_card(number: usize, track: &Track, selected: Option<Color>) -> [Line<'static>; 2] {
     let details = format!("{} · {}", track.artist, format_duration(track.duration));
     card(
         format!("{number}. {}", track.title),
@@ -631,20 +645,24 @@ fn album_track_card(number: usize, track: &Track, selected: bool) -> [Line<'stat
     )
 }
 
-fn album_card(album: &Album, selected: bool) -> [Line<'static>; 2] {
+fn album_card(album: &Album, selected: Option<Color>) -> [Line<'static>; 2] {
     let details = format!("{} · {} Tracks", album.artist, album.track_count);
     card(album.title.clone(), details, selected, true)
 }
 
 /// A Track known not to play is dimmed whole.
-fn card(name: String, details: String, selected: bool, playable: bool) -> [Line<'static>; 2] {
-    let (margin, name_style) = if selected {
-        (
-            Span::styled(SELECTED_MARGIN, theme::title(theme::DEFAULT_ACCENT)),
-            theme::title(theme::DEFAULT_ACCENT),
-        )
-    } else {
-        (Span::raw(CARD_MARGIN), theme::bold())
+fn card(
+    name: String,
+    details: String,
+    selected: Option<Color>,
+    playable: bool,
+) -> [Line<'static>; 2] {
+    let (margin, name_style) = match selected {
+        Some(accent) => (
+            Span::styled(SELECTED_MARGIN, theme::title(accent)),
+            theme::title(accent),
+        ),
+        None => (Span::raw(CARD_MARGIN), theme::bold()),
     };
     let name_style = if playable {
         name_style
