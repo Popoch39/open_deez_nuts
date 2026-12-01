@@ -11,7 +11,7 @@ use crate::mix::{
 };
 use crate::playing::{TRACK_SECONDS, play_first_result, serve_track};
 use crate::support::{Harness, Upstream};
-use crate::visual_language::luminance;
+use crate::visual_language::{assert_centred_in_panel, assert_hint_is_a_badge, luminance};
 
 const QUEUE_TITLE: &str = "\u{f03a} Queue";
 const QUEUE_KEY: KeyCode = KeyCode::Char('u');
@@ -265,21 +265,45 @@ fn an_empty_queue_says_so() {
 }
 
 #[test]
-fn an_empty_queue_says_so_where_the_names_of_tracks_would_be() {
-    let mut queued = Harness::launch();
-    serve_track_and_mix(&queued);
-    play_first_result(&mut queued);
-    queued.press(QUEUE_KEY);
-    let screen = queued.screen();
-    let (_, name_column) = position_of(&screen, "Aerodynamic").expect(&screen);
-    let mut empty = Harness::launch();
-    empty.press(KeyCode::Esc);
+fn an_empty_queue_says_so_in_the_middle_of_the_popup_and_tells_how_tracks_get_queued() {
+    let mut harness = Harness::launch();
+    harness.press(KeyCode::Esc);
 
-    empty.press(QUEUE_KEY);
+    harness.press(QUEUE_KEY);
 
-    let screen = empty.screen();
-    let (_, column) = position_of(&screen, "Nothing is queued").expect(&screen);
-    assert_eq!(column, name_column, "{screen}");
+    let screen = harness.screen();
+    let (title_row, _) = position_of(&screen, QUEUE_TITLE).expect(&screen);
+    let nothing = assert_centred_in_panel(
+        &harness,
+        QUEUE_TITLE,
+        title_row as u16 + 1,
+        "Nothing is queued",
+    );
+    let (how, _) = position_of(
+        &screen,
+        "Starting an Album or an Artist queues the Tracks after it",
+    )
+    .expect(&screen);
+    assert!(usize::from(nothing) < how, "{screen}");
+    assert_hint_is_a_badge(&harness, "Esc", "Close");
+}
+
+#[test]
+fn at_the_smallest_size_an_empty_queue_wraps_its_explanation_and_gives_up_its_keys() {
+    let mut harness = Harness::launch_with_size(60, 16);
+    harness.press(KeyCode::Esc);
+
+    harness.press(QUEUE_KEY);
+
+    let screen = harness.screen();
+    assert!(screen.contains("Nothing is queued"), "{screen}");
+    let explanation: String = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        explanation.contains("When the Queue runs out, a Mix of similar Tracks takes over"),
+        "{screen}"
+    );
+    // Only the footer's.
+    assert_eq!(screen.matches("Esc Close").count(), 1, "{screen}");
 }
 
 #[test]

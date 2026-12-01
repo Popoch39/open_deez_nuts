@@ -198,13 +198,19 @@ pub fn artist_keys(enter: &'static str) -> Vec<KeyHint> {
     ]
 }
 
-/// Each key on a badge tinted from `accent`, its action in muted text.
 pub fn render(frame: &mut Frame, area: Rect, hints: &[KeyHint], accent: Color) {
     let mut spans = vec![Span::styled(
         format!(" {} ", icons::KEYBOARD),
         theme::dimmed(),
     )];
+    spans.extend(badges(hints, accent));
+    frame.render_widget(Line::from(spans), area);
+}
+
+/// Each key on a badge tinted from `accent`, its action in muted text.
+pub fn badges(hints: &[KeyHint], accent: Color) -> Vec<Span<'static>> {
     let badge = theme::title(accent).bg(theme::badge(accent));
+    let mut spans = Vec::new();
     for (index, hint) in hints.iter().enumerate() {
         if index > 0 {
             spans.push(Span::raw("  "));
@@ -213,5 +219,5 @@ pub fn render(frame: &mut Frame, area: Rect, hints: &[KeyHint], accent: Color) {
         spans.push(Span::styled(format!(" {} ", hint.key), badge));
         spans.push(Span::styled(hint.action, theme::dimmed()));
     }
-    frame.render_widget(Line::from(spans), area);
+    spans
 }

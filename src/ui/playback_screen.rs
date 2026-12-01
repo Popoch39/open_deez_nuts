@@ -9,6 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 
 use super::cover::{self, Cover};
+use super::empty_state::EmptyState;
 use super::visualizer::Visualizer;
 use super::{icons, theme};
 use crate::deezer::Track;
@@ -102,7 +103,7 @@ pub fn render(
     );
 
     let Some(now_playing) = now_playing else {
-        render_empty_state(frame, details);
+        render_empty_state(frame, details, accent);
         return;
     };
     let track = now_playing.track;
@@ -213,19 +214,20 @@ fn volume_line(volume: Volume, problem: Option<&str>) -> Line<'static> {
     Line::from(spans).right_aligned()
 }
 
-/// Under the Cover's placeholder, where the details of a Track would be.
-fn render_empty_state(frame: &mut Frame, area: Rect) {
-    let empty_state = Paragraph::new(vec![
-        Line::styled("Nothing is playing", theme::title(theme::FOREGROUND)),
-        Line::default(),
-        Line::from(vec![
-            Span::styled("Press ", theme::dimmed()),
-            Span::styled("/", theme::title(theme::DEFAULT_ACCENT)),
-            Span::styled(" to search", theme::dimmed()),
-        ]),
-    ])
-    .centered();
-    frame.render_widget(empty_state, area);
+/// Under the Cover's placeholder, where the details of a Track would be:
+/// the placeholder stands for its icon, and the footer lists its keys.
+fn render_empty_state(frame: &mut Frame, area: Rect, accent: Color) {
+    let empty_state = EmptyState {
+        icon: None,
+        title: "Nothing is playing".to_owned(),
+        explanation: vec![Line::from(vec![
+            Span::raw("Press "),
+            Span::styled("/", theme::title(accent)),
+            Span::raw(" to search"),
+        ])],
+        hints: Vec::new(),
+    };
+    empty_state.render(frame, area, accent);
 }
 
 fn state_line<'a>(state: &State<'a>, accent: Color) -> Paragraph<'a> {

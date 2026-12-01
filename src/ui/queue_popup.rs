@@ -7,9 +7,12 @@ use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::Color;
+use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 
-use super::search_popup::{CARD_HEIGHT, Rows, notice, track_card};
+use super::empty_state::EmptyState;
+use super::footer::KeyHint;
+use super::search_popup::{CARD_HEIGHT, Rows, track_card};
 use super::{icons, theme};
 use crate::deezer::{Track, TrackId};
 
@@ -74,8 +77,19 @@ impl QueuePopup {
             theme::render_popup(frame, area, format!(" {} Queue ", icons::QUEUE), accent);
 
         if upcoming.is_empty() {
-            let empty = notice(None, "Nothing is queued".to_owned(), theme::dimmed());
-            frame.render_widget(empty, inner);
+            let empty = EmptyState {
+                icon: Some(icons::QUEUE),
+                title: "Nothing is queued".to_owned(),
+                explanation: vec![
+                    Line::raw("Starting an Album or an Artist queues the Tracks after it"),
+                    Line::raw("When the Queue runs out, a Mix of similar Tracks takes over"),
+                ],
+                hints: vec![KeyHint {
+                    key: "Esc",
+                    action: "Close",
+                }],
+            };
+            empty.render(frame, inner, accent);
             return;
         }
         let visible_cards = usize::from(inner.height / CARD_HEIGHT).max(1);

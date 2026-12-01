@@ -12,6 +12,7 @@ use ratatui::widgets::{Paragraph, Wrap};
 use ratatui_image::picker::Picker;
 
 use super::cover::{self, Cover};
+use super::empty_state::EmptyState;
 use super::footer::{self, KeyHint};
 use super::{icons, theme};
 use crate::deezer::{self, Album, AlbumId, Artist, ArtistId, CoverId, Track, TrackId};
@@ -793,17 +794,17 @@ impl SearchPopup {
             Some(view) => format!(" {} Search · {} ", icons::SEARCH, view.card().name),
             None => format!(" {} Search ", icons::SEARCH),
         };
-        let (popup, inner) = theme::render_popup(frame, area, title, accent);
+        let (popup, list_and_preview) = theme::render_popup(frame, area, title, accent);
         let (inner, preview) = if wide {
             let [list, _, preview] = Layout::horizontal([
                 Constraint::Fill(1),
                 Constraint::Length(2),
                 Constraint::Percentage(PREVIEW_PERCENTAGE),
             ])
-            .areas(inner);
+            .areas(list_and_preview);
             (list, Some(preview))
         } else {
-            (inner, None)
+            (list_and_preview, None)
         };
         if let Some(problem) = &self.cap_problem {
             frame.render_widget(
@@ -832,14 +833,58 @@ impl SearchPopup {
             render_preview(frame, preview, cover, &entry.card());
         }
 
-        let [field, _, results] = Layout::vertical([
+        let under_field = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Fill(1),
-        ])
-        .areas(inner);
+        ]);
+        let [field, _, results] = under_field.areas(inner);
         self.render_field(frame, field, accent);
-        self.render_results(frame, results, rows, now);
+        match self.empty_state() {
+            // Nothing is selected, so the preview panel is blank: the empty
+            // state is centred across it too.
+            Some(empty) => {
+                let [_, _, results] = under_field.areas(list_and_preview);
+                empty.render(frame, results, accent);
+            }
+            None => self.render_results(frame, results, rows, now),
+        }
+    }
+
+    /// What the results show when there are none to list, before anything
+    /// is typed or once a search matched nothing of any kind.
+    fn empty_state(&self) -> Option<EmptyState> {
+        match &self.results {
+            Results::Idle => Some(EmptyState {
+                icon: Some(icons::SEARCH),
+                title: "Search Deezer".to_owned(),
+                explanation: vec![Line::raw("Find Tracks, Artists and Albums by name")],
+                hints: vec![
+                    KeyHint {
+                        key: "Enter",
+                        action: "Play/Open",
+                    },
+                    KeyHint {
+                        key: "Esc",
+                        action: "Close",
+                    },
+                ],
+            }),
+            Results::Loaded {
+                tracks,
+                artists: Pending::Loaded(artists),
+                albums: Pending::Loaded(albums),
+            } if tracks.is_empty() && artists.is_empty() && albums.is_empty() => Some(EmptyState {
+                icon: Some(icons::SEARCH),
+                title: format!("No match for “{}”", self.searched),
+                explanation: vec![Line::raw("Check the spelling or try fewer words")],
+                hints: vec![KeyHint {
+                    key: "Esc",
+                    action: "Close",
+                }],
+            }),
+            _ => None,
+        }
     }
 
     fn render_field(&self, frame: &mut Frame, area: Rect, accent: Color) {

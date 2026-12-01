@@ -4,12 +4,15 @@ use ratatui::crossterm::event::KeyCode;
 use ratatui::style::{Color, Modifier};
 
 use crate::support::{Harness, Upstream};
-use crate::visual_language::luminance;
+use crate::visual_language::{assert_centred_in_panel, assert_hint_is_a_badge, luminance};
 
 pub(crate) const TOKYO_NIGHT_COMMENT: Color = Color::Rgb(0x56, 0x5f, 0x89);
 
 /// The title of the search popup's border.
 const POPUP_TITLE: &str = "\u{f002} Search";
+
+/// The glyph of a search, above the invitation to search.
+const ICON: &str = "\u{f002}";
 
 /// Braille frames of the spinner beside a heading still loading.
 const SPINNER: &str = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
@@ -662,6 +665,56 @@ fn a_search_that_matches_nothing_says_so() {
         (heading_x + 2, heading_y + 1),
         "{screen}"
     );
+}
+
+#[test]
+fn before_anything_is_typed_the_results_invite_a_search_in_their_middle() {
+    let harness = Harness::launch();
+
+    let (title_x, title_row) = list_origin(&harness);
+    // Under the field and the row that sets it apart from the results.
+    let body_top = title_row + 3;
+    let title = assert_centred_in_panel(&harness, POPUP_TITLE, body_top, "Search Deezer");
+    let screen = harness.screen();
+    let (_, explanation) = position_of(&harness, "Find Tracks, Artists and Albums by name");
+    assert!(title < explanation, "{screen}");
+    let accent = harness.cell(title_x, title_row).fg;
+    let (width, _) = harness.size();
+    let icon = (body_top..title)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .find(|&(x, y)| harness.cell(x, y).symbol() == ICON)
+        .unwrap_or_else(|| panic!("no icon above the title\n{screen}"));
+    assert_eq!(harness.cell(icon.0, icon.1).fg, accent, "{screen}");
+    assert_hint_is_a_badge(&harness, "Enter", "Play/Open");
+    assert_hint_is_a_badge(&harness, "Esc", "Close");
+}
+
+#[test]
+fn a_search_matching_nothing_of_any_kind_says_so_once_in_the_middle() {
+    let mut harness = launch_with_search_fixtures();
+    for kind in ["artist", "album"] {
+        harness.deezer().serve_body(
+            Upstream::PublicApi,
+            "GET",
+            &format!("/search/{kind}?q=zzzz"),
+            br#"{"data":[],"total":0}"#.to_vec(),
+        );
+    }
+
+    type_text(&mut harness, "zzzz");
+    harness.advance(PAUSE);
+
+    let screen = harness.screen();
+    assert_eq!(screen.matches("No match for “zzzz”").count(), 1, "{screen}");
+    assert!(
+        screen.contains("Check the spelling or try fewer words"),
+        "{screen}"
+    );
+    for section in ["tracks", "artists", "albums"] {
+        assert!(!screen.contains(section), "{screen}");
+    }
+    let (_, title_row) = list_origin(&harness);
+    assert_centred_in_panel(&harness, POPUP_TITLE, title_row + 3, "No match for “zzzz”");
 }
 
 #[test]

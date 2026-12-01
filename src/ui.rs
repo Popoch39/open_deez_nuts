@@ -4,6 +4,7 @@
 mod accent;
 mod app;
 mod cover;
+mod empty_state;
 mod footer;
 mod icons;
 mod playback_screen;

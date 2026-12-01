@@ -40,6 +40,89 @@ pub(crate) fn position_of(harness: &Harness, text: &str) -> (u16, u16) {
         .unwrap_or_else(|| panic!("{text:?} is not on screen:\n{}", harness.screen()))
 }
 
+/// Asserts that what the panel titled `panel_title` draws from row
+/// `body_top` down is centred in it both ways, give or take a row or a
+/// column, with `title` centred across the panel; returns the row of
+/// `title`.
+pub(crate) fn assert_centred_in_panel(
+    harness: &Harness,
+    panel_title: &str,
+    body_top: u16,
+    title: &str,
+) -> u16 {
+    let screen = harness.screen();
+    let (title_x, top) = position_of(harness, panel_title);
+    let panel = harness.cell(title_x, top).bg;
+    let (width, height) = harness.size();
+    let in_panel = |x: u16, y: u16| harness.cell(x, y).bg == panel;
+    let left = (0..=title_x)
+        .rev()
+        .take_while(|&x| in_panel(x, top))
+        .last()
+        .unwrap_or(title_x);
+    let right = (title_x..width)
+        .take_while(|&x| in_panel(x, top))
+        .last()
+        .unwrap_or(title_x);
+    let bottom = (top..height)
+        .take_while(|&y| in_panel(left, y))
+        .last()
+        .unwrap_or(top);
+    // A row and a column are kept clear on each side of a panel's content.
+    let inner_bottom = bottom - 1;
+    let drawn: Vec<u16> = (body_top..=inner_bottom)
+        .filter(|&y| {
+            (left + 1..right).any(|x| {
+                let cell = harness.cell(x, y);
+                cell.symbol() != " " || cell.bg != panel
+            })
+        })
+        .collect();
+    let (Some(&first), Some(&last)) = (drawn.first(), drawn.last()) else {
+        panic!("nothing is drawn under row {body_top}\n{screen}");
+    };
+    let (above, below) = (first - body_top, inner_bottom - last);
+    assert!(
+        above.abs_diff(below) <= 1,
+        "{above} rows above, {below} below\n{screen}"
+    );
+    let (x, y) = position_of(harness, title);
+    let middle = 2 * x + title.chars().count() as u16;
+    assert!(
+        middle.abs_diff(left + right + 1) <= 1,
+        "{title:?} starts at column {x} of a panel from {left} to {right}\n{screen}"
+    );
+    y
+}
+
+/// Asserts that `key`, followed by `action`, is drawn on a badge tinted
+/// like those of the footer, with `action` beside it off the badge.
+pub(crate) fn assert_hint_is_a_badge(harness: &Harness, key: &str, action: &str) {
+    let screen = harness.screen();
+    let (_, height) = harness.size();
+    let footer_badge = cells(harness)
+        .filter(|&(_, y)| y == height - 1)
+        .map(|(x, y)| harness.cell(x, y).bg)
+        .find(|&bg| bg != Color::Reset)
+        .unwrap_or_else(|| panic!("no badge in the footer\n{screen}"));
+    let (x, y) = position_of(harness, &format!("{key} {action}"));
+    assert!(y < height - 1, "{key:?} is only in the footer\n{screen}");
+    let width = key.chars().count() as u16;
+    // The badge pads its key with a column on each side.
+    for column in x - 1..=x + width {
+        assert_eq!(
+            harness.cell(column, y).bg,
+            footer_badge,
+            "{key:?} at column {column}\n{screen}"
+        );
+    }
+    assert_ne!(
+        harness.cell(x + width + 1, y).bg,
+        footer_badge,
+        "{action:?}\n{screen}"
+    );
+}
+
 fn cells(harness: &Harness) -> impl Iterator<Item = (u16, u16)> {
     let (width, height) = harness.size();
     (0..height).flat_map(move |y| (0..width).map(move |x| (x, y)))
