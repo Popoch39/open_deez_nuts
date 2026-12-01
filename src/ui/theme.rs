@@ -76,6 +76,16 @@ pub fn overlay(accent: Color) -> Color {
     blend(blend(BACKGROUND, Color::Rgb(0, 0, 0), 0.4), accent, 0.03)
 }
 
+/// A step along a gradient from a dark shade of the accent, at 0, to the
+/// accent itself, at 1.
+pub fn gradient(accent: Color, position: f32) -> Color {
+    blend(
+        blend(accent, BACKGROUND, 0.7),
+        accent,
+        position.clamp(0.0, 1.0),
+    )
+}
+
 /// Dims what is already drawn in `area`, for a popup about to be drawn
 /// over it.
 pub fn dim(buffer: &mut Buffer, area: Rect, accent: Color) {
@@ -105,7 +115,7 @@ pub fn render_panel(frame: &mut Frame, area: Rect, accent: Color) -> Rect {
 
 /// `from` moved towards `to` by `amount`, from 0 to 1; `from` itself when
 /// either is not a true colour.
-fn blend(from: Color, to: Color, amount: f32) -> Color {
+pub fn blend(from: Color, to: Color, amount: f32) -> Color {
     let (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) = (from, to) else {
         return from;
     };

@@ -6,7 +6,7 @@ use crate::support::{
     ACCOUNT_CALL, FREE_ACCOUNT, Harness, Launch, PAID_ACCOUNT, REJECTED_ARL, TEST_ARL, Upstream,
 };
 
-/// The title of the sign-in screen's border.
+/// The title of the sign-in screen.
 const SIGN_IN_TITLE: &str = "Sign in to Deezer";
 
 /// The title of the search popup, open over the playback screen once signed

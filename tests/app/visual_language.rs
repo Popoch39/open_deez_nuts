@@ -5,21 +5,27 @@
 use std::time::Duration;
 
 use ratatui::crossterm::event::KeyCode;
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier};
 
 use crate::cover::{AERODYNAMIC_PICTURE, BLUE, PICTURE, RED, serve_cover, serve_search_with_cover};
 use crate::mix::serve_track_and_mix;
 use crate::playing::{PAUSE, SEARCH_TITLE, TRACK_SECONDS, play_first_result};
 use crate::search::selection_tint;
-use crate::support::{Harness, Launch};
+use crate::support::{ACCOUNT_CALL, Harness, Launch, REJECTED_ARL, TEST_ARL, Upstream};
 
 /// What the old frames were drawn with.
 const BORDER_GLYPHS: [&str; 5] = ["╭", "╮", "╰", "╯", "│"];
 const QUEUE_TITLE: &str = "\u{f03a} Queue";
 const SIGN_IN_TITLE: &str = "Sign in to Deezer";
+/// The product's name, at the top of the sign-in screen.
+const PRODUCT_NAME: &str = "odn";
+/// What masks each character of the ARL field.
+const MASK: &str = "••••";
+/// Muted help text on the sign-in screen.
+const SIGN_IN_HELP: &str = "cookie named arl";
 
 /// Where `text` first appears on screen, as (column, row).
-fn position_of(harness: &Harness, text: &str) -> (u16, u16) {
+pub(crate) fn position_of(harness: &Harness, text: &str) -> (u16, u16) {
     harness
         .screen()
         .lines()
@@ -210,6 +216,129 @@ fn the_sign_in_screen_is_a_tinted_panel_without_borders() {
         harness.cell(title_x, title_y).bg
     );
     assert_eq!(harness.cell(0, 0).bg, Color::Reset);
+}
+
+/// The columns and rows the sign-in panel covers, both ends included:
+/// (left, right, top, bottom).
+fn sign_in_panel(harness: &Harness) -> (u16, u16, u16, u16) {
+    let (title_x, title_y) = position_of(harness, SIGN_IN_TITLE);
+    let panel = harness.cell(title_x, title_y).bg;
+    let (width, height) = harness.size();
+    let tinted_x = |y: u16| (0..width).filter(move |&x| harness.cell(x, y).bg == panel);
+    let tinted_y = (0..height).filter(|&y| harness.cell(title_x, y).bg == panel);
+    (
+        tinted_x(title_y).min().expect("a tinted row"),
+        tinted_x(title_y).max().expect("a tinted row"),
+        tinted_y.clone().min().expect("a tinted column"),
+        tinted_y.max().expect("a tinted column"),
+    )
+}
+
+#[test]
+fn the_sign_in_panel_is_centred_with_the_products_name_in_the_accent() {
+    let harness = Launch::signed_out().start();
+
+    assert_no_borders(&harness);
+    let screen = harness.screen();
+    let (width, height) = harness.size();
+    let (left, right, top, bottom) = sign_in_panel(&harness);
+    assert!(left.abs_diff(width - 1 - right) <= 1, "{screen}");
+    // The last row is the footer's.
+    assert!(top.abs_diff(height - 2 - bottom) <= 1, "{screen}");
+
+    let (name_x, name_y) = position_of(&harness, PRODUCT_NAME);
+    assert!(name_y < position_of(&harness, SIGN_IN_TITLE).1, "{screen}");
+    let name_end = name_x + PRODUCT_NAME.len() as u16 - 1;
+    assert!((name_x - left).abs_diff(right - name_end) <= 1, "{screen}");
+    let name = harness.cell(name_x, name_y);
+    assert!(name.modifier.contains(Modifier::BOLD), "{screen}");
+    let (help_x, help_y) = position_of(&harness, SIGN_IN_HELP);
+    let (title_x, title_y) = position_of(&harness, SIGN_IN_TITLE);
+    assert!(matches!(name.fg, Color::Rgb(..)), "{:?}", name.fg);
+    assert_ne!(name.fg, harness.cell(help_x, help_y).fg);
+    assert_ne!(name.fg, harness.cell(title_x, title_y).fg);
+}
+
+#[test]
+fn the_arl_field_is_a_row_tinted_apart_from_the_panel() {
+    let mut harness = Launch::signed_out().start();
+
+    harness.paste(TEST_ARL);
+
+    let screen = harness.screen();
+    let (title_x, title_y) = position_of(&harness, SIGN_IN_TITLE);
+    let panel = harness.cell(title_x, title_y).bg;
+    let (mask_x, mask_y) = position_of(&harness, MASK);
+    let field = harness.cell(mask_x, mask_y).bg;
+    assert_ne!(field, Color::Reset, "{screen}");
+    assert_ne!(field, panel, "{screen}");
+    // The row stays tinted past what is typed, so that it reads as a field.
+    let (_, right, _, _) = sign_in_panel(&harness);
+    let typed_end = mask_x + TEST_ARL.len() as u16;
+    assert!(typed_end + 4 < right, "{screen}");
+    for x in typed_end..right - 1 {
+        assert_eq!(
+            harness.cell(x, mask_y).bg,
+            field,
+            "column {x}
+{screen}"
+        );
+    }
+}
+
+#[test]
+fn signing_in_is_shown_muted_while_deezer_answers() {
+    let mut harness = Launch::signed_out().start();
+    harness
+        .deezer()
+        .hold(Upstream::PrivateApi, "POST", ACCOUNT_CALL);
+
+    harness.paste(TEST_ARL);
+    harness.press(KeyCode::Enter);
+
+    let (help_x, help_y) = position_of(&harness, SIGN_IN_HELP);
+    let (progress_x, progress_y) = position_of(&harness, "Signing in…");
+    assert_eq!(
+        harness.cell(progress_x, progress_y).fg,
+        harness.cell(help_x, help_y).fg,
+        "{}",
+        harness.screen()
+    );
+}
+
+#[test]
+fn sign_in_errors_are_shown_in_red() {
+    let mut rejected = Launch::signed_out().account(REJECTED_ARL).start();
+    rejected.paste(TEST_ARL);
+    rejected.press(KeyCode::Enter);
+    let expired = Launch::signed_out()
+        .environment_arl(TEST_ARL)
+        .account(REJECTED_ARL)
+        .start();
+    let mut offline = Launch::signed_out().start();
+    offline.deezer().go_offline();
+    offline.paste(TEST_ARL);
+    offline.press(KeyCode::Enter);
+
+    let errors = [
+        (&rejected, "Deezer rejected this ARL"),
+        (&expired, "It may have expired"),
+        (&offline, "Could not check the ARL"),
+    ]
+    .map(|(harness, error)| {
+        let (x, y) = position_of(harness, error);
+        let (help_x, help_y) = position_of(harness, SIGN_IN_HELP);
+        let colour = harness.cell(x, y).fg;
+        assert_ne!(colour, harness.cell(help_x, help_y).fg);
+        colour
+    });
+
+    for colour in errors {
+        let Color::Rgb(red, green, blue) = colour else {
+            panic!("{colour:?} is not a true colour");
+        };
+        assert!(red > green && red > blue, "{colour:?} is not red");
+    }
 }
 
 #[test]

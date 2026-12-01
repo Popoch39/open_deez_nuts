@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
-use ratatui::style::Color;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 
@@ -33,10 +33,16 @@ pub enum State<'a> {
     Failed(&'a str),
 }
 
-/// Columns kept clear on each side of the details and the progress bar.
+/// Columns kept clear on each side of the screen's content.
 const MARGIN: u16 = 4;
-/// Rows the details, the state, the progress bar and the next Track need.
-const DETAILS_HEIGHT: u16 = 11;
+/// Rows the Cover takes when the terminal has room for it: large enough to
+/// be the heart of the screen, small enough to leave the Visualizer a band.
+const COVER_HEIGHT: u16 = 12;
+/// Rows under the Cover that are never given up: a gap, the details, a gap,
+/// the state, the progress line, a gap and the next Track.
+const FIXED_HEIGHT: u16 = 9;
+/// Beyond this, a longer progress line only stretches away from the Cover.
+const PROGRESS_WIDTH: u16 = 72;
 
 /// `next`: the Track that plays after the current one, if one is known.
 /// `offline`: Deezer could not be reached the last time it was asked.
@@ -77,24 +83,37 @@ pub fn render(
     }
     frame.render_widget(volume_line(volume, volume_problem), bottom_row);
 
-    let [upper_half, lower_half] =
-        Layout::vertical([Constraint::Min(DETAILS_HEIGHT), Constraint::Percentage(50)])
-            .areas(inner);
-    // The next Track runs under the Cover too, so that long names fit.
-    let [top, _, next_area] = Layout::vertical([
+    let content = inner.inner(Margin::new(MARGIN, 0));
+    // The Visualizer band gets only what the Cover leaves, so that it is the
+    // first to go on a short terminal and the Cover shrinks only after it.
+    let spare = content.height.saturating_sub(FIXED_HEIGHT);
+    let cover_height = COVER_HEIGHT.min(spare).min(content.width / 2);
+    let [
+        cover_row,
+        _,
+        details,
+        _,
+        state,
+        progress,
+        _,
+        next_row,
+        visualizer_band,
+    ] = Layout::vertical([
+        Constraint::Length(cover_height),
+        Constraint::Length(1),
+        Constraint::Length(3),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
         Constraint::Fill(1),
-        Constraint::Length(1),
-        Constraint::Length(1),
     ])
-    .areas(upper_half);
-    // Twice as wide as high makes it square in most fonts, while the details
-    // keep most of the width.
-    let cover_width = (top.height * 2).min(top.width.saturating_sub(3 * MARGIN) * 2 / 5);
-    let [cover_area, details_area] =
-        Layout::horizontal([Constraint::Length(cover_width), Constraint::Fill(1)])
-            .spacing(MARGIN)
-            .horizontal_margin(MARGIN)
-            .areas(top);
+    .areas(content);
+    // Twice as wide as high makes it square in most fonts.
+    let [cover_area] = Layout::horizontal([Constraint::Length(cover_height * 2)])
+        .flex(Flex::Center)
+        .areas(cover_row);
     cover::render(
         frame,
         cover_area,
@@ -102,19 +121,9 @@ pub fn render(
     );
 
     let Some(now_playing) = now_playing else {
-        render_empty_state(frame, details_area);
+        render_empty_state(frame, details);
         return;
     };
-    let [details, _, state, _, progress] = Layout::vertical([
-        Constraint::Length(3),
-        Constraint::Length(1),
-        Constraint::Length(3),
-        Constraint::Length(1),
-        Constraint::Length(1),
-    ])
-    .flex(Flex::Center)
-    .areas(details_area);
-
     let track = now_playing.track;
     frame.render_widget(
         Paragraph::new(vec![
@@ -125,7 +134,9 @@ pub fn render(
         .centered(),
         details,
     );
-    frame.render_widget(state_line(&now_playing.state, accent), state);
+    let [progress] = Layout::horizontal([Constraint::Max(PROGRESS_WIDTH)])
+        .flex(Flex::Center)
+        .areas(progress);
     match &now_playing.state {
         State::Loading => render_progress(
             frame,
@@ -143,12 +154,12 @@ pub fn render(
         ),
         State::Failed(_) => {}
     }
-    now_playing.visualizer.render(
-        frame,
-        lower_half.inner(Margin::new(MARGIN, 0)),
-        now_playing.heard_audio.as_ref(),
-        accent,
-    );
+    // Without a progress line, a failure may wrap onto its row.
+    let state = match now_playing.state {
+        State::Failed(_) => state.union(progress),
+        _ => state,
+    };
+    frame.render_widget(state_line(&now_playing.state, accent), state);
     if let Some(next) = next {
         frame.render_widget(
             Line::from(vec![
@@ -157,9 +168,15 @@ pub fn render(
                 Span::styled(format!(" · {}", next.artist), theme::dimmed()),
             ])
             .centered(),
-            next_area.inner(Margin::new(MARGIN, 0)),
+            next_row,
         );
     }
+    now_playing.visualizer.render(
+        frame,
+        visualizer_band,
+        now_playing.heard_audio.as_ref(),
+        accent,
+    );
 }
 
 /// `text` on the bottom row, for a notice about something the player
@@ -190,17 +207,19 @@ fn volume_line(volume: Volume, problem: Option<&str>) -> Line<'static> {
     Line::from(spans).right_aligned()
 }
 
+/// Under the Cover's placeholder, where the details of a Track would be.
 fn render_empty_state(frame: &mut Frame, area: Rect) {
-    let [middle] = Layout::vertical([Constraint::Length(3)])
-        .flex(Flex::Center)
-        .areas(area);
     let empty_state = Paragraph::new(vec![
-        Line::styled(icons::MUSIC, theme::title(theme::DEFAULT_ACCENT)),
+        Line::styled("Nothing is playing", theme::title(theme::FOREGROUND)),
         Line::default(),
-        Line::styled("Nothing is playing", theme::dimmed()),
+        Line::from(vec![
+            Span::styled("Press ", theme::dimmed()),
+            Span::styled("/", theme::title(theme::DEFAULT_ACCENT)),
+            Span::styled(" to search", theme::dimmed()),
+        ]),
     ])
     .centered();
-    frame.render_widget(empty_state, middle);
+    frame.render_widget(empty_state, area);
 }
 
 fn state_line<'a>(state: &State<'a>, accent: Color) -> Paragraph<'a> {
@@ -218,7 +237,7 @@ fn state_line<'a>(state: &State<'a>, accent: Color) -> Paragraph<'a> {
     Paragraph::new(line).centered().wrap(Wrap { trim: true })
 }
 
-/// `0:42 ━━━━━━━──────────── 3:46`
+/// `0:42 ───────●──────────── 3:46`, brightening towards the knob.
 fn render_progress(
     frame: &mut Frame,
     area: Rect,
@@ -234,18 +253,22 @@ fn render_progress(
         Some(total) if !total.is_zero() => (elapsed.as_secs_f64() / total.as_secs_f64()).min(1.0),
         _ => 0.0,
     };
-    let filled = (ratio * bar_width as f64).round() as usize;
-    frame.render_widget(
-        Line::from(vec![
-            Span::raw(elapsed_text),
-            Span::raw(" "),
-            Span::styled("━".repeat(filled), theme::title(accent)),
-            Span::styled("─".repeat(bar_width - filled), theme::border()),
-            Span::raw(" "),
-            Span::raw(total_text),
-        ]),
-        area,
-    );
+    let Some(line_width) = bar_width.checked_sub(1) else {
+        return;
+    };
+    let filled = (ratio * line_width as f64).round() as usize;
+    let mut spans = vec![Span::raw(elapsed_text), Span::raw(" ")];
+    spans.extend((0..filled).map(|cell| {
+        let position = (cell + 1) as f32 / filled as f32;
+        Span::styled("─", Style::new().fg(theme::gradient(accent, position)))
+    }));
+    spans.push(Span::styled("●", Style::new().fg(accent)));
+    spans.push(Span::styled(
+        "─".repeat(line_width - filled),
+        theme::border(),
+    ));
+    spans.extend([Span::raw(" "), Span::raw(total_text)]);
+    frame.render_widget(Line::from(spans), area);
 }
 
 fn format_duration(duration: Duration) -> String {
