@@ -335,9 +335,10 @@ fn an_opened_album_shows_its_cover_in_the_preview_and_its_list_from_the_top() {
     open_discovery(&mut harness);
 
     let screen = harness.screen();
+    assert_eq!(row_of(&harness, "tracks"), popup_top(&harness) + 1);
     assert_eq!(
         row_of(&harness, "1. One More Time"),
-        popup_top(&harness) + 1
+        popup_top(&harness) + 2
     );
     let cells = cells_of(&harness, RED);
     assert!(cells > DRAWN, "{cells} cells of the Cover\n{screen}");
