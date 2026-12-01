@@ -15,7 +15,7 @@ use crate::playing::{
     PAUSE, TRACK_SECONDS, play_first_result, recorded_media_urls, serve_media, serve_track,
 };
 use crate::support::Harness;
-use crate::visualizer::{BAR_GLYPHS, noise};
+use crate::visualizer::{baseline, drawn, noise};
 
 const TOKYO_NIGHT_BLUE: Color = Color::Rgb(0x7a, 0xa2, 0xf7);
 /// What marks the selected result.
@@ -50,10 +50,6 @@ fn assert_drawn_in(harness: &Harness, symbols: &[&str], colour: Color) {
     );
 }
 
-fn bar_glyphs() -> Vec<String> {
-    BAR_GLYPHS.chars().map(String::from).collect()
-}
-
 #[test]
 fn the_visualizer_and_the_progress_bar_take_the_accent_of_the_cover() {
     let mut harness = Harness::launch();
@@ -67,9 +63,19 @@ fn the_visualizer_and_the_progress_bar_take_the_accent_of_the_cover() {
     let accent = accent_of_cover(RED);
     assert_ne!(accent, TOKYO_NIGHT_BLUE);
     assert_drawn_in(&harness, &[KNOB], accent);
-    let bars = bar_glyphs();
-    let bars: Vec<&str> = bars.iter().map(String::as_str).collect();
-    assert_drawn_in(&harness, &bars, accent);
+    // The Visualizer's gradient starts from the accent at its baseline.
+    let baseline = baseline(&harness);
+    let on_baseline: Vec<Color> = drawn(&harness)
+        .into_iter()
+        .filter(|&(_, row, _)| row == baseline)
+        .map(|(_, _, colour)| colour)
+        .collect();
+    assert!(!on_baseline.is_empty(), "{}", harness.screen());
+    assert!(
+        on_baseline.iter().all(|&colour| colour == accent),
+        "{on_baseline:?}\n{}",
+        harness.screen()
+    );
 }
 
 #[test]

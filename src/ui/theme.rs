@@ -98,7 +98,7 @@ pub fn render_panel(frame: &mut Frame, area: Rect, accent: Color) -> Rect {
 
 /// `from` moved towards `to` by `amount`, from 0 to 1; `from` itself when
 /// either is not a true colour.
-fn blend(from: Color, to: Color, amount: f32) -> Color {
+pub fn blend(from: Color, to: Color, amount: f32) -> Color {
     let (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) = (from, to) else {
         return from;
     };
