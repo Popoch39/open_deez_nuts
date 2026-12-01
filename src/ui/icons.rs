@@ -20,5 +20,6 @@ pub const ALBUM: &str = "\u{f51f}";
 pub const LIBRARY: &str = "\u{f02d}";
 /// Next to the title of a Track the Listener marked as a Favorite.
 pub const HEART: &str = "\u{f004}";
+pub const PLAYLIST: &str = "\u{f0cb8}";
 /// In the icon slot of the Track now playing, wherever it is listed.
 pub const PLAYING: &str = "●";

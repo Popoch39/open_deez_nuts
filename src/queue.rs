@@ -21,6 +21,9 @@ pub enum Source {
     TopTracks { tracks: Vec<Track> },
     /// The Favorites, started from one of them: the Tracks after it follow.
     Favorites { tracks: Vec<Track> },
+    /// A Playlist, started from one of its Tracks: the Tracks after it
+    /// follow.
+    Playlist { tracks: Vec<Track> },
     /// A Mix seeded by `seed`.
     Mix { seed: Track },
 }
@@ -80,6 +83,17 @@ impl Queue {
         }
     }
 
+    /// Playlist `tracks` from the one at `start` onward, that Track itself
+    /// excepted since it is the one to play now.
+    pub fn playlist(tracks: Vec<Track>, start: usize) -> Self {
+        Self {
+            seen: tracks.iter().map(|track| track.id).collect(),
+            upcoming: tracks.iter().skip(start + 1).cloned().collect(),
+            source: Source::Playlist { tracks },
+            from_mix: HashSet::new(),
+        }
+    }
+
     pub fn source(&self) -> &Source {
         &self.source
     }
@@ -110,7 +124,8 @@ impl Queue {
     pub fn preceding(&self, track_id: TrackId) -> Option<&Track> {
         let (Source::Album { tracks }
         | Source::TopTracks { tracks }
-        | Source::Favorites { tracks }) = &self.source
+        | Source::Favorites { tracks }
+        | Source::Playlist { tracks }) = &self.source
         else {
             return None;
         };
@@ -134,7 +149,8 @@ impl Queue {
             Source::Track(_)
             | Source::Album { .. }
             | Source::TopTracks { .. }
-            | Source::Favorites { .. } => self.upcoming.is_empty(),
+            | Source::Favorites { .. }
+            | Source::Playlist { .. } => self.upcoming.is_empty(),
         }
     }
 

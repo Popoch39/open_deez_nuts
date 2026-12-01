@@ -11,8 +11,8 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Arl, CoverId, Error, FavoriteIds, Listen, ListenContext, LoadError, MixPayload, PlaylistId,
-    ReportError, Session, SignInError, Track, TrackId,
+    Arl, CoverId, Error, FavoriteIds, Listen, ListenContext, LoadError, MixPayload, Playlist,
+    PlaylistId, ReportError, Session, SignInError, Track, TrackId,
 };
 
 pub struct PrivateApi {
@@ -166,6 +166,60 @@ impl PrivateApi {
             .header(COOKIE, session.cookie())
             .json(&TracksRequest {
                 sng_ids: ids.iter().map(TrackId::to_string).collect(),
+            });
+        async move {
+            let response: GatewayReply<ListData> =
+                request.send().await?.error_for_status()?.json().await?;
+            response
+                .into_results()?
+                .data
+                .into_iter()
+                .map(TrackData::into_track)
+                .collect()
+        }
+    }
+
+    /// The Listener's Playlists, created and followed, as their profile
+    /// lists them.
+    pub fn playlists(
+        &self,
+        session: &Session,
+    ) -> impl Future<Output = Result<Vec<Playlist>, LoadError>> + Send + 'static {
+        let request = self
+            .gateway("deezer.pageProfile", &session.api_token)
+            .header(COOKIE, session.cookie())
+            .json(&PlaylistsRequest {
+                user_id: session.user_id.to_string(),
+                tab: "playlists",
+                nb: ALL_PLAYLISTS,
+            });
+        async move {
+            let response: GatewayReply<ProfileData> =
+                request.send().await?.error_for_status()?.json().await?;
+            response
+                .into_results()?
+                .tab
+                .playlists
+                .data
+                .into_iter()
+                .map(PlaylistRecord::into_playlist)
+                .collect()
+        }
+    }
+
+    /// Every Track of Playlist `playlist_id`, in its order, all in one call.
+    pub fn playlist_tracks(
+        &self,
+        session: &Session,
+        playlist_id: PlaylistId,
+    ) -> impl Future<Output = Result<Vec<Track>, LoadError>> + Send + 'static {
+        let request = self
+            .gateway("playlist.getSongs", &session.api_token)
+            .header(COOKIE, session.cookie())
+            .json(&PlaylistTracksRequest {
+                playlist_id: playlist_id.to_string(),
+                start: 0,
+                nb: ALL_PLAYLIST_TRACKS,
             });
         async move {
             let response: GatewayReply<ListData> =
@@ -388,7 +442,16 @@ struct ListenStat {
 #[derive(Serialize)]
 struct ListenContextRecord {
     t: &'static str,
-    id: String,
+    id: ContextId,
+}
+
+/// The web player writes most context ids as strings, but a Playlist's as a
+/// number.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum ContextId {
+    Text(String),
+    Number(u64),
 }
 
 impl ListenContextRecord {
@@ -396,14 +459,20 @@ impl ListenContextRecord {
     /// `log_contexts`: the page or list the Track was started from, and what
     /// identifies it there.
     fn new(context: &ListenContext) -> Self {
+        let text = |id: String| ContextId::Text(id);
         let (t, id) = match context {
-            ListenContext::Search { query } => ("search_page", query.clone()),
-            ListenContext::Album { album_id } => ("album_page", album_id.to_string()),
-            ListenContext::TopTracks { artist_id } => ("artist_top", artist_id.to_string()),
-            ListenContext::Mix { seed_id } => ("track_mix_contextual", seed_id.to_string()),
+            ListenContext::Search { query } => ("search_page", text(query.clone())),
+            ListenContext::Album { album_id } => ("album_page", text(album_id.to_string())),
+            ListenContext::TopTracks { artist_id } => ("artist_top", text(artist_id.to_string())),
+            ListenContext::Mix { seed_id } => ("track_mix_contextual", text(seed_id.to_string())),
             // The web player has no type of its own for the Favorites: it
             // reports them as the playlist they are stored in.
-            ListenContext::Favorites { playlist_id } => ("playlist_page", playlist_id.to_string()),
+            ListenContext::Favorites { playlist_id } => {
+                ("playlist_page", text(playlist_id.to_string()))
+            }
+            ListenContext::Playlist { playlist_id } => {
+                ("playlist_page", ContextId::Number(playlist_id.0))
+            }
         };
         Self { t, id }
     }
@@ -524,6 +593,70 @@ impl FavoriteIdsData {
     }
 }
 
+/// More than any Listener has: the profile lists every Playlist in one
+/// call.
+const ALL_PLAYLISTS: u32 = 10_000;
+
+#[derive(Serialize)]
+struct PlaylistsRequest {
+    /// A string, as the web player sends it.
+    #[serde(rename = "USER_ID")]
+    user_id: String,
+    tab: &'static str,
+    nb: u32,
+}
+
+#[derive(Deserialize)]
+struct ProfileData {
+    #[serde(rename = "TAB")]
+    tab: ProfileTab,
+}
+
+#[derive(Deserialize)]
+struct ProfileTab {
+    playlists: PlaylistList,
+}
+
+#[derive(Deserialize)]
+struct PlaylistList {
+    data: Vec<PlaylistRecord>,
+}
+
+#[derive(Deserialize)]
+struct PlaylistRecord {
+    #[serde(rename = "PLAYLIST_ID")]
+    id: String,
+    #[serde(rename = "TITLE")]
+    title: String,
+    #[serde(rename = "NB_SONG")]
+    track_count: usize,
+}
+
+impl PlaylistRecord {
+    fn into_playlist(self) -> Result<Playlist, LoadError> {
+        let id = self.id.parse().map_err(|_| {
+            LoadError::Changed("a Playlist is not described as expected".to_owned())
+        })?;
+        Ok(Playlist {
+            id: PlaylistId(id),
+            title: self.title,
+            track_count: self.track_count,
+        })
+    }
+}
+
+/// More than any Playlist holds: the gateway hands every Track over in one
+/// call, without pages.
+const ALL_PLAYLIST_TRACKS: u32 = 10_000;
+
+#[derive(Serialize)]
+struct PlaylistTracksRequest {
+    /// A string, as the web player sends it.
+    playlist_id: String,
+    start: u32,
+    nb: u32,
+}
+
 /// The web player sends the page the Track was marked from, as for a
 /// Listen.
 #[derive(Serialize)]
@@ -628,6 +761,7 @@ impl UserData {
             sid,
             api_token: self.api_token,
             license_token: self.user.options.license_token,
+            user_id: self.user.id,
         })
     }
 }

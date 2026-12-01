@@ -1,8 +1,10 @@
-//! The Library: the Listener's Favorites, browsed and played from a popup.
+//! The Library: the Listener's Favorites and Playlists, browsed and played
+//! from a popup.
 
 use std::time::Duration;
 
 use ratatui::crossterm::event::KeyCode;
+use serde_json::Value;
 
 use crate::listens::{accept_listens, listens};
 use crate::mix::{
@@ -64,6 +66,62 @@ fn serve_favorites(harness: &Harness) {
             read_fixture(fixture),
         );
     }
+}
+
+/// The gateway call that lists the Listener's Playlists.
+const PLAYLISTS_CALL: &str =
+    "/ajax/gw-light.php?method=deezer.pageProfile&input=3&api_version=1.0&api_token=FAKE_API_TOKEN";
+/// The gateway call that lists the Tracks of a Playlist.
+const PLAYLIST_TRACKS_CALL: &str =
+    "/ajax/gw-light.php?method=playlist.getSongs&input=3&api_version=1.0&api_token=FAKE_API_TOKEN";
+/// Five Playlists, created and followed; the last is the one of
+/// [`RECORDED_PLAYLIST_TRACKS`].
+const RECORDED_PLAYLISTS: &str = "private_api/page_profile_playlists.json";
+const RECORDED_PLAYLIST_TRACKS: &str = "private_api/playlist_get_songs.json";
+/// The Playlist of [`RECORDED_PLAYLIST_TRACKS`], sixth of the Library
+/// entries after the Favorites and four other Playlists.
+const BLIND_TEST: u64 = 9382099262;
+const BLIND_TEST_ENTRY: usize = 5;
+/// The Tracks of [`BLIND_TEST`], in its order.
+const THE_LOGICAL_SONG: u64 = 2503274;
+const VIDEO_KILLED_THE_RADIO_STAR: u64 = 2509817;
+
+fn serve_playlists(harness: &Harness, fixture: &str) {
+    harness
+        .deezer()
+        .serve(Upstream::PrivateApi, "POST", PLAYLISTS_CALL, fixture);
+}
+
+/// The Library with its Playlists, and the Tracks of [`BLIND_TEST`].
+fn serve_library(harness: &Harness) {
+    serve_favorite_ids(harness, RECORDED_FAVORITE_IDS);
+    serve_playlists(harness, RECORDED_PLAYLISTS);
+    harness.deezer().serve(
+        Upstream::PrivateApi,
+        "POST",
+        PLAYLIST_TRACKS_CALL,
+        RECORDED_PLAYLIST_TRACKS,
+    );
+}
+
+/// Opens the Library, then [`BLIND_TEST`].
+fn open_blind_test(harness: &mut Harness) {
+    open_library(harness);
+    for _ in 0..BLIND_TEST_ENTRY {
+        harness.press(KeyCode::Down);
+    }
+    harness.press(KeyCode::Enter);
+}
+
+/// The bodies of the requests sent for `target`.
+fn bodies_sent(harness: &Harness, target: &str) -> Vec<Value> {
+    harness
+        .deezer()
+        .requests(Upstream::PrivateApi)
+        .into_iter()
+        .filter(|request| request.target == target)
+        .map(|request| serde_json::from_slice(&request.body).expect("a JSON body"))
+        .collect()
 }
 
 /// Long enough for a Track served by `serve_media_of` to end.
@@ -465,4 +523,242 @@ fn the_library_key_stays_in_the_footer_while_a_track_plays_with_another_up_next(
 
     let footer = footer(&harness);
     assert!(footer.contains("b Library"), "{footer}");
+}
+
+#[test]
+fn the_library_lists_the_playlists_below_the_favorites_with_their_track_counts() {
+    let mut harness = Harness::launch();
+    serve_library(&harness);
+
+    open_library(&mut harness);
+
+    let screen = harness.screen();
+    let favorites = row_of(&screen, "Favorites").expect(&screen);
+    let created = row_of(&screen, "Mon Top 2023").expect(&screen);
+    let followed = row_of(&screen, "Metal Workout").expect(&screen);
+    assert!(favorites < followed && followed < created, "{screen}");
+    let details = screen.lines().nth(followed + 1).unwrap_or_default();
+    assert!(details.contains("80 Tracks"), "{screen}");
+    let blind_test = row_of(&screen, "Blind test 70, 80, 90").expect(&screen);
+    let details = screen.lines().nth(blind_test + 1).unwrap_or_default();
+    assert!(details.contains("366 Tracks"), "{screen}");
+}
+
+#[test]
+fn the_playlists_are_asked_for_as_those_of_the_listener() {
+    let mut harness = Harness::launch();
+    serve_library(&harness);
+
+    open_library(&mut harness);
+
+    let bodies = bodies_sent(&harness, PLAYLISTS_CALL);
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert_eq!(bodies[0]["USER_ID"], "1000000001");
+    assert_eq!(bodies[0]["tab"], "playlists");
+}
+
+#[test]
+fn enter_on_a_playlist_lists_its_tracks_in_order() {
+    let mut harness = Harness::launch();
+    serve_library(&harness);
+
+    open_blind_test(&mut harness);
+
+    let screen = harness.screen();
+    assert!(screen.contains("Blind test 70, 80, 90"), "{screen}");
+    let first = row_of(&screen, "The Logical Song").expect(&screen);
+    let second = row_of(&screen, "Another Brick In The Wall").expect(&screen);
+    let third = row_of(&screen, "Video Killed The Radio Star").expect(&screen);
+    assert!(first < second && second < third, "{screen}");
+    let bodies = bodies_sent(&harness, PLAYLIST_TRACKS_CALL);
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert_eq!(bodies[0]["playlist_id"], BLIND_TEST.to_string());
+}
+
+#[test]
+fn a_playlist_is_asked_for_whole_in_one_request() {
+    let mut harness = Harness::launch();
+    serve_library(&harness);
+
+    open_blind_test(&mut harness);
+
+    let bodies = bodies_sent(&harness, PLAYLIST_TRACKS_CALL);
+    assert_eq!(bodies[0]["start"], 0);
+    assert!(
+        bodies[0]["nb"].as_u64().is_some_and(|nb| nb >= 10_000),
+        "{bodies:?}"
+    );
+}
+
+#[test]
+fn escape_in_a_playlist_goes_back_to_the_library_entries() {
+    let mut harness = Harness::launch();
+    serve_library(&harness);
+    open_blind_test(&mut harness);
+
+    harness.press(KeyCode::Esc);
+
+    let screen = harness.screen();
+    assert!(screen.contains("366 Tracks"), "{screen}");
+    assert!(!screen.contains("The Logical Song"), "{screen}");
+}
+
+#[test]
+fn a_playlist_shows_it_is_loading_until_its_tracks_have_come() {
+    let mut harness = Harness::launch();
+    serve_library(&harness);
+    harness
+        .deezer()
+        .hold(Upstream::PrivateApi, "POST", PLAYLIST_TRACKS_CALL);
+
+    open_blind_test(&mut harness);
+
+    let screen = harness.screen();
+    assert!(screen.contains("Loading the Tracks"), "{screen}");
+    assert!(!screen.contains("The Logical Song"), "{screen}");
+}
+
+#[test]
+fn starting_a_playlist_track_plays_it_and_queues_the_rest_of_the_playlist_in_order() {
+    let mut harness = Harness::launch();
+    serve_library(&harness);
+    let the_logical_song = serve_media_of(&harness, THE_LOGICAL_SONG);
+    open_blind_test(&mut harness);
+
+    harness.press(KeyCode::Enter);
+
+    let screen = harness.screen();
+    assert!(!screen.contains(LIBRARY_TITLE), "{screen}");
+    assert!(starts_with_samples_of(
+        &harness.audio().samples(),
+        &the_logical_song
+    ));
+    assert!(
+        next_line(&harness).contains("Another Brick In The Wall"),
+        "{}",
+        harness.screen()
+    );
+    harness.press(KeyCode::Char('u'));
+    let screen = harness.screen();
+    let first = row_of(&screen, "Another Brick In The Wall").expect(&screen);
+    let second = row_of(&screen, "Video Killed The Radio Star").expect(&screen);
+    assert!(first < second, "{screen}");
+}
+
+/// [`RECORDED_PLAYLIST_TRACKS`] cut after [`VIDEO_KILLED_THE_RADIO_STAR`].
+fn playlist_ending_with_video_killed_the_radio_star() -> Vec<u8> {
+    let mut playlist: Value =
+        serde_json::from_slice(&read_fixture(RECORDED_PLAYLIST_TRACKS)).expect("a JSON fixture");
+    let tracks = playlist["results"]["data"]
+        .as_array_mut()
+        .expect("a list of Tracks");
+    tracks.truncate(3);
+    serde_json::to_vec(&playlist).expect("JSON")
+}
+
+#[test]
+fn a_mix_takes_over_after_the_last_track_of_a_playlist() {
+    let mut harness = Harness::launch();
+    serve_favorite_ids(&harness, RECORDED_FAVORITE_IDS);
+    serve_playlists(&harness, RECORDED_PLAYLISTS);
+    harness.deezer().serve_body(
+        Upstream::PrivateApi,
+        "POST",
+        PLAYLIST_TRACKS_CALL,
+        playlist_ending_with_video_killed_the_radio_star(),
+    );
+    serve_media_of(&harness, VIDEO_KILLED_THE_RADIO_STAR);
+    harness
+        .deezer()
+        .serve(Upstream::PrivateApi, "POST", MIX_CALL, RECORDED_MIX);
+    let aerodynamic = serve_media_of(&harness, AERODYNAMIC);
+    open_blind_test(&mut harness);
+    harness.press(KeyCode::Char('j'));
+    harness.press(KeyCode::Char('j'));
+
+    harness.press(KeyCode::Enter);
+    harness.advance(MIX_TRACK);
+
+    let mix_request = harness
+        .deezer()
+        .requests(Upstream::PrivateApi)
+        .into_iter()
+        .find(|request| request.target == MIX_CALL)
+        .expect("a Mix was asked for");
+    let body = String::from_utf8_lossy(&mix_request.body);
+    assert!(
+        body.contains(&format!("\"sng_id\":\"{VIDEO_KILLED_THE_RADIO_STAR}\"")),
+        "{body}"
+    );
+    assert!(starts_with_samples_of(
+        &harness.audio().samples(),
+        &aerodynamic
+    ));
+}
+
+#[test]
+fn a_playlist_track_is_reported_as_played_from_its_playlist() {
+    let mut harness = Harness::launch();
+    serve_library(&harness);
+    serve_media_of(&harness, THE_LOGICAL_SONG);
+    accept_listens(&harness);
+    open_blind_test(&mut harness);
+    harness.press(KeyCode::Enter);
+    harness.advance(Duration::from_secs(2));
+
+    harness.press(KeyCode::Char('q'));
+    harness.advance(Duration::from_secs(10));
+
+    let listens = listens(&harness);
+    assert_eq!(listens.len(), 1, "{listens:?}");
+    assert_eq!(listens[0]["media"]["id"], THE_LOGICAL_SONG.to_string());
+    assert_eq!(listens[0]["ctxt"]["t"], "playlist_page");
+    // A number, as the web player sends it for a Playlist.
+    assert_eq!(listens[0]["ctxt"]["id"], BLIND_TEST);
+}
+
+#[test]
+fn a_library_without_playlists_says_so() {
+    let mut harness = Harness::launch();
+    serve_favorite_ids(&harness, RECORDED_FAVORITE_IDS);
+    serve_playlists(&harness, "private_api/page_profile_playlists_empty.json");
+
+    open_library(&mut harness);
+
+    let screen = harness.screen();
+    assert!(screen.contains("45 Tracks"), "{screen}");
+    assert!(screen.contains("No Playlists yet"), "{screen}");
+}
+
+#[test]
+fn playlists_that_cannot_be_loaded_say_so() {
+    let mut harness = Harness::launch();
+    serve_favorite_ids(&harness, RECORDED_FAVORITE_IDS);
+    harness.deezer().serve_body(
+        Upstream::PrivateApi,
+        "POST",
+        PLAYLISTS_CALL,
+        b"not what Deezer sends".to_vec(),
+    );
+
+    open_library(&mut harness);
+
+    let screen = harness.screen();
+    assert!(screen.contains("45 Tracks"), "{screen}");
+    assert!(
+        screen.contains("Your Library could not be loaded"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn reopening_the_library_fetches_the_playlists_again() {
+    let mut harness = Harness::launch();
+    serve_library(&harness);
+    open_library(&mut harness);
+
+    harness.press(KeyCode::Esc);
+    harness.press(LIBRARY_KEY);
+
+    assert_eq!(bodies_sent(&harness, PLAYLISTS_CALL).len(), 2);
 }

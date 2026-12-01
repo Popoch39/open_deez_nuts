@@ -15,7 +15,7 @@ use super::cover::{self, Cover};
 use super::empty_state::EmptyState;
 use super::footer::{self, KeyHint};
 use super::{icons, theme};
-use crate::deezer::{self, Album, AlbumId, Artist, ArtistId, CoverId, Track, TrackId};
+use crate::deezer::{self, Album, AlbumId, Artist, ArtistId, CoverId, Playlist, Track, TrackId};
 use crate::search_cap::DAILY_SEARCHES;
 
 /// How long typing must pause before the query is sent, so that a word
@@ -1311,6 +1311,7 @@ enum Kind {
     Artist,
     Album,
     Favorites,
+    Playlist,
 }
 
 /// How every list draws its cards, in the style of herdr's sidebar.
@@ -1344,6 +1345,7 @@ impl Rows {
             Kind::Artist => Span::styled(icons::ARTIST, theme::dimmed()),
             Kind::Album => Span::styled(icons::ALBUM, theme::dimmed()),
             Kind::Favorites => Span::styled(icons::HEART, Style::new().fg(theme::RED)),
+            Kind::Playlist => Span::styled(icons::PLAYLIST, theme::dimmed()),
         };
         let name_style = match (card.playable, selected) {
             (false, _) => theme::dimmed(),
@@ -1446,6 +1448,16 @@ pub(super) fn favorites_card(details: String) -> Card {
         kind: Kind::Favorites,
         name: "Favorites".to_owned(),
         details,
+        playable: true,
+    }
+}
+
+/// A Playlist as an entry of the Library.
+pub(super) fn playlist_card(playlist: &Playlist) -> Card {
+    Card {
+        kind: Kind::Playlist,
+        name: playlist.title.clone(),
+        details: format!("{} Tracks", playlist.track_count),
         playable: true,
     }
 }

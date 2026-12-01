@@ -389,6 +389,18 @@ impl App {
                     self.start_queue(Queue::favorites(tracks, start), track, context, now);
                     return;
                 }
+                LibraryKey::PlayPlaylist {
+                    playlist_id,
+                    tracks,
+                    start,
+                } => {
+                    let Some(track) = tracks.get(start).cloned() else {
+                        return;
+                    };
+                    let context = ListenContext::Playlist { playlist_id };
+                    self.start_queue(Queue::playlist(tracks, start), track, context, now);
+                    return;
+                }
                 LibraryKey::Ignored => {}
             }
         }
@@ -1859,8 +1871,22 @@ fn library_request(
                     Completion::Library(request, answer)
                 }) as Work
             }
+            LibraryRequest::Playlists(_) => {
+                let playlists = deezer.playlists(session)?;
+                Box::pin(async move {
+                    let answer = playlists.await.map(LibraryAnswer::Playlists);
+                    Completion::Library(request, answer)
+                })
+            }
             LibraryRequest::FavoriteTracks { ids, .. } => {
                 let tracks = deezer.tracks(session, ids)?;
+                Box::pin(async move {
+                    let answer = tracks.await.map(LibraryAnswer::Tracks);
+                    Completion::Library(request, answer)
+                })
+            }
+            LibraryRequest::PlaylistTracks { playlist_id, .. } => {
+                let tracks = deezer.playlist_tracks(session, *playlist_id)?;
                 Box::pin(async move {
                     let answer = tracks.await.map(LibraryAnswer::Tracks);
                     Completion::Library(request, answer)

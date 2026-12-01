@@ -109,6 +109,14 @@ impl fmt::Display for PlaylistId {
     }
 }
 
+/// One of the Listener's Playlists, created or followed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Playlist {
+    pub id: PlaylistId,
+    pub title: String,
+    pub track_count: usize,
+}
+
 /// How many Tracks of the Favorites are asked for at once, as the web
 /// player does.
 const FAVORITES_BATCH: usize = 40;
@@ -316,6 +324,8 @@ pub struct Session {
     api_token: String,
     /// Sent to the media service.
     license_token: String,
+    /// The Listener's id, which names whose Playlists to list.
+    user_id: u64,
 }
 
 impl Session {
@@ -408,6 +418,8 @@ pub enum ListenContext {
     Mix { seed_id: TrackId },
     /// From the Favorites, stored by Deezer as Playlist `playlist_id`.
     Favorites { playlist_id: PlaylistId },
+    /// From the Tracks of Playlist `playlist_id`.
+    Playlist { playlist_id: PlaylistId },
 }
 
 /// Why a Listen could not be reported.
@@ -692,6 +704,27 @@ impl Deezer {
     {
         self.take_request_slots(1)?;
         Ok(self.private_api.tracks(session, ids))
+    }
+
+    /// The Listener's Playlists, created and followed.
+    pub fn playlists(
+        &self,
+        session: &Session,
+    ) -> Result<impl Future<Output = Result<Vec<Playlist>, LoadError>> + Send + 'static, RateLimited>
+    {
+        self.take_request_slots(1)?;
+        Ok(self.private_api.playlists(session))
+    }
+
+    /// Every Track of Playlist `playlist_id`, in its order.
+    pub fn playlist_tracks(
+        &self,
+        session: &Session,
+        playlist_id: PlaylistId,
+    ) -> Result<impl Future<Output = Result<Vec<Track>, LoadError>> + Send + 'static, RateLimited>
+    {
+        self.take_request_slots(1)?;
+        Ok(self.private_api.playlist_tracks(session, playlist_id))
     }
 
     /// Marks Track `track_id`, started from `context`, as a Favorite.
