@@ -30,6 +30,8 @@ pub struct Queue {
     /// Every Track that has been in this Queue, so that extending a Mix
     /// does not bring back what was already heard or is still to come.
     seen: HashSet<u64>,
+    /// The Tracks a Mix brought.
+    from_mix: HashSet<u64>,
 }
 
 impl Queue {
@@ -39,6 +41,7 @@ impl Queue {
             seen: HashSet::from([track.id]),
             source: Source::Track(track),
             upcoming: VecDeque::new(),
+            from_mix: HashSet::new(),
         }
     }
 
@@ -49,6 +52,7 @@ impl Queue {
             seen: tracks.iter().map(|track| track.id).collect(),
             upcoming: tracks.iter().skip(start + 1).cloned().collect(),
             source: Source::Album { tracks },
+            from_mix: HashSet::new(),
         }
     }
 
@@ -59,6 +63,7 @@ impl Queue {
             seen: tracks.iter().map(|track| track.id).collect(),
             upcoming: tracks.iter().skip(start + 1).cloned().collect(),
             source: Source::TopTracks { tracks },
+            from_mix: HashSet::new(),
         }
     }
 
@@ -97,6 +102,14 @@ impl Queue {
         tracks.get(position.checked_sub(1)?)
     }
 
+    /// The seed of the Mix that brought Track `track_id`, if a Mix did.
+    pub fn mix_seed_of(&self, track_id: u64) -> Option<&Track> {
+        match &self.source {
+            Source::Mix { seed } if self.from_mix.contains(&track_id) => Some(seed),
+            _ => None,
+        }
+    }
+
     /// Whether a Mix should be fetched now: a Mix running low is extended,
     /// and any other Queue that has run out is replaced by one.
     pub fn wants_mix(&self) -> bool {
@@ -116,6 +129,7 @@ impl Queue {
         }
         for track in tracks {
             if self.seen.insert(track.id) {
+                self.from_mix.insert(track.id);
                 self.upcoming.push_back(track);
             }
         }

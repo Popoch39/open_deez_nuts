@@ -6,6 +6,7 @@ use std::time::Duration;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::{Color, Modifier};
 
+use crate::listens::{accept_listens, listens};
 use crate::mix::{MIX_CALL, RECORDED_MIX, next_line, serve_media_of, starts_with_samples_of};
 use crate::support::{Harness, Upstream};
 
@@ -334,4 +335,24 @@ fn browsing_the_catalogue_does_not_hold_back_playback() {
         &harness.audio().samples(),
         &digital_love
     ));
+}
+
+#[test]
+fn a_top_track_played_from_an_artist_is_reported_as_played_from_their_top_tracks() {
+    let mut harness = Harness::launch();
+    serve_search(&harness);
+    serve_media_of(&harness, INSTANT_CRUSH);
+    accept_listens(&harness);
+    open_daft_punk(&mut harness);
+    harness.press(KeyCode::Char('s'));
+    harness.advance(Duration::from_secs(2));
+
+    harness.press(KeyCode::Char('q'));
+    harness.advance(Duration::from_secs(10));
+
+    let listens = listens(&harness);
+    assert_eq!(listens.len(), 1, "{listens:?}");
+    assert_eq!(listens[0]["media"]["id"], INSTANT_CRUSH.to_string());
+    assert_eq!(listens[0]["ctxt"]["t"], "artist_top");
+    assert_eq!(listens[0]["ctxt"]["id"], "27");
 }

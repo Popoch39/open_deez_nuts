@@ -292,6 +292,12 @@ pub struct Listen {
 pub enum ListenContext {
     /// From the results of this search.
     Search { query: String },
+    /// From the Tracks of Album `album_id`.
+    Album { album_id: u64 },
+    /// From the Top Tracks of Artist `artist_id`.
+    TopTracks { artist_id: u64 },
+    /// From a Mix seeded by Track `seed_id`.
+    Mix { seed_id: u64 },
 }
 
 /// Why a Listen could not be reported.

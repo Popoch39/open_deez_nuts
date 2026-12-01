@@ -455,3 +455,24 @@ fn a_mix_track_is_reported_with_the_recommendation_data_deezer_sent_with_it() {
     assert_eq!(listen_of(TRACK_ID)["payload"], serde_json::json!({}));
     assert_eq!(listen_of(AERODYNAMIC)["payload"], recorded_payload);
 }
+
+#[test]
+fn a_mix_track_is_reported_as_played_from_the_mix_of_its_seed() {
+    let mut harness = Harness::launch();
+    serve_track_and_mix(&harness);
+    accept_listens(&harness);
+    play_first_result(&mut harness);
+    harness.press(KeyCode::Char('n'));
+    harness.advance(Duration::from_secs(2));
+
+    harness.press(KeyCode::Char('q'));
+    harness.advance(Duration::from_secs(10));
+
+    let listens = listens(&harness);
+    let mix_listen = listens
+        .iter()
+        .find(|listen| listen["media"]["id"] == AERODYNAMIC.to_string())
+        .expect("a Listen of the Mix Track");
+    assert_eq!(mix_listen["ctxt"]["t"], "track_mix_contextual");
+    assert_eq!(mix_listen["ctxt"]["id"], TRACK_ID.to_string());
+}

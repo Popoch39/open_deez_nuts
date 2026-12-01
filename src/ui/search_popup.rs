@@ -62,12 +62,14 @@ pub enum KeyOutcome {
     /// The Listener chose to play Album `tracks` from the one at `start`;
     /// the popup has closed.
     PlayAlbum {
+        album_id: u64,
         tracks: Vec<Track>,
         start: usize,
     },
-    /// The Listener chose to play an Artist's Top Tracks from the one at
-    /// `start`; the popup has closed.
+    /// The Listener chose to play Artist `artist_id`'s Top Tracks from the
+    /// one at `start`; the popup has closed.
     PlayTopTracks {
+        artist_id: u64,
         tracks: Vec<Track>,
         start: usize,
     },
@@ -827,6 +829,7 @@ impl ArtistView {
                 if let Some(track) = top_tracks.get(self.selected) {
                     if track.playable {
                         return ViewKey::Outcome(KeyOutcome::PlayTopTracks {
+                            artist_id: self.artist.id,
                             tracks: top_tracks.to_vec(),
                             start: self.selected,
                         });
@@ -838,6 +841,7 @@ impl ArtistView {
             KeyCode::Char('s') => {
                 if let Some(start) = top_tracks.iter().position(|track| track.playable) {
                     return ViewKey::Outcome(KeyOutcome::PlayTopTracks {
+                        artist_id: self.artist.id,
                         tracks: top_tracks.to_vec(),
                         start,
                     });
@@ -896,6 +900,7 @@ impl AlbumView {
                     .is_some_and(|track| track.playable) =>
             {
                 return ViewKey::Outcome(KeyOutcome::PlayAlbum {
+                    album_id: self.album.id,
                     tracks: tracks.to_vec(),
                     start: self.selected,
                 });

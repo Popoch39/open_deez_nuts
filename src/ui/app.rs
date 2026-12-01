@@ -345,19 +345,27 @@ impl App {
                     self.start_queue(Queue::single(track.clone()), track, context, now);
                     return;
                 }
-                KeyOutcome::PlayAlbum { tracks, start } => {
+                KeyOutcome::PlayAlbum {
+                    album_id,
+                    tracks,
+                    start,
+                } => {
                     let Some(track) = tracks.get(start).cloned() else {
                         return;
                     };
-                    let context = self.search_context();
+                    let context = ListenContext::Album { album_id };
                     self.start_queue(Queue::album(tracks, start), track, context, now);
                     return;
                 }
-                KeyOutcome::PlayTopTracks { tracks, start } => {
+                KeyOutcome::PlayTopTracks {
+                    artist_id,
+                    tracks,
+                    start,
+                } => {
                     let Some(track) = tracks.get(start).cloned() else {
                         return;
                     };
-                    let context = self.search_context();
+                    let context = ListenContext::TopTracks { artist_id };
                     self.start_queue(Queue::top_tracks(tracks, start), track, context, now);
                     return;
                 }
@@ -396,8 +404,6 @@ impl App {
         }
     }
 
-    /// Artists and Albums are reached through the search, so their Tracks are reported
-    /// as played from it.
     fn search_context(&self) -> ListenContext {
         ListenContext::Search {
             query: self.search.searched().to_owned(),
@@ -417,11 +423,20 @@ impl App {
     /// Moves on to the next Track of the Queue, if it has one, using its
     /// media when it has already been loaded.
     fn play_next(&mut self, now: Instant) {
-        let Some(track) = self.queue.as_mut().and_then(Queue::advance) else {
+        let Some(queue) = &mut self.queue else {
             return;
         };
-        let Some(context) = self.queue_context.clone() else {
+        let Some(track) = queue.advance() else {
             return;
+        };
+        let context = match queue.mix_seed_of(track.id) {
+            Some(seed) => ListenContext::Mix { seed_id: seed.id },
+            None => {
+                let Some(context) = self.queue_context.clone() else {
+                    return;
+                };
+                context
+            }
         };
         match self.prefetch.take() {
             Some(prefetch) if prefetch.track.id == track.id => {

@@ -308,6 +308,21 @@ struct ListenContextRecord {
     id: String,
 }
 
+impl ListenContextRecord {
+    /// The context types and ids are those of the web player's own
+    /// `log_contexts`: the page or list the Track was started from, and what
+    /// identifies it there.
+    fn new(context: &ListenContext) -> Self {
+        let (t, id) = match context {
+            ListenContext::Search { query } => ("search_page", query.clone()),
+            ListenContext::Album { album_id } => ("album_page", album_id.to_string()),
+            ListenContext::TopTracks { artist_id } => ("artist_top", artist_id.to_string()),
+            ListenContext::Mix { seed_id } => ("track_mix_contextual", seed_id.to_string()),
+        };
+        Self { t, id }
+    }
+}
+
 #[derive(Serialize)]
 struct NextMedia {
     media: ListenMedia,
@@ -315,7 +330,6 @@ struct NextMedia {
 
 impl ListenParams {
     fn new(listen: &Listen) -> Self {
-        let ListenContext::Search { query } = &listen.context;
         Self {
             media: ListenMedia::track(listen.track_id, Some(listen.quality.format())),
             kind: 0,
@@ -325,10 +339,7 @@ impl ListenParams {
                 sync: 0,
             },
             lt: listen.heard.as_secs(),
-            ctxt: ListenContextRecord {
-                t: "search_page",
-                id: query.clone(),
-            },
+            ctxt: ListenContextRecord::new(&listen.context),
             payload: listen
                 .mix_payload
                 .as_ref()

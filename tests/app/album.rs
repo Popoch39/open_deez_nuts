@@ -5,6 +5,7 @@ use std::time::Duration;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::{Color, Modifier};
 
+use crate::listens::{accept_listens, listens};
 use crate::mix::{MIX_CALL, RECORDED_MIX, next_line, serve_media_of, starts_with_samples_of};
 use crate::support::{Harness, Upstream};
 
@@ -298,4 +299,23 @@ fn escape_goes_back_from_the_album_to_the_results_then_closes_the_popup() {
 
     let screen = harness.screen();
     assert!(!screen.contains(SEARCH_TITLE), "{screen}");
+}
+
+#[test]
+fn a_track_played_from_an_album_is_reported_as_played_from_its_album_page() {
+    let mut harness = Harness::launch();
+    serve_search_and_album(&harness);
+    serve_media_of(&harness, DIGITAL_LOVE);
+    accept_listens(&harness);
+    play_discovery_from(&mut harness, 2);
+    harness.advance(Duration::from_secs(2));
+
+    harness.press(KeyCode::Char('q'));
+    harness.advance(Duration::from_secs(10));
+
+    let listens = listens(&harness);
+    assert_eq!(listens.len(), 1, "{listens:?}");
+    assert_eq!(listens[0]["media"]["id"], DIGITAL_LOVE.to_string());
+    assert_eq!(listens[0]["ctxt"]["t"], "album_page");
+    assert_eq!(listens[0]["ctxt"]["id"], "302127");
 }
