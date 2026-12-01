@@ -152,7 +152,8 @@ fn search_results_show_artists_between_tracks_and_albums_as_cards() {
 
 #[test]
 fn opening_an_artist_shows_their_top_tracks_then_their_albums() {
-    let mut harness = Harness::launch();
+    // Wide enough for the preview panel, which names the Artist.
+    let mut harness = Harness::launch_with_size(120, 30);
     serve_search(&harness);
 
     open_daft_punk(&mut harness);
@@ -160,7 +161,6 @@ fn opening_an_artist_shows_their_top_tracks_then_their_albums() {
     let screen = harness.screen();
     assert!(screen.contains(SEARCH_TITLE), "{screen}");
     assert!(!screen.contains("Justice"), "{screen}");
-    let header = position_of(&harness, "Daft Punk").1;
     let rows: Vec<u16> = [
         "top tracks",
         "Instant Crush",
@@ -173,7 +173,17 @@ fn opening_an_artist_shows_their_top_tracks_then_their_albums() {
     .iter()
     .map(|text| position_of(&harness, text).1)
     .collect();
-    assert!(header < rows[0], "{screen}");
+    // Beside the list rather than above it, which starts at the top.
+    let preview = position_of(&harness, "39 Albums").0;
+    assert!(
+        preview > position_of(&harness, "Instant Crush").0,
+        "{screen}"
+    );
+    assert_eq!(
+        rows[0],
+        position_of(&harness, SEARCH_TITLE).1 + 1,
+        "{screen}"
+    );
     assert!(rows.windows(2).all(|pair| pair[0] < pair[1]), "{screen}");
     let targets = public_api_targets(&harness);
     assert!(targets.iter().any(|target| target == TOP_TRACKS_CALL));
@@ -260,7 +270,8 @@ fn when_the_top_tracks_end_a_mix_seeded_by_the_last_one_takes_over() {
 
 #[test]
 fn opening_one_of_the_artists_albums_shows_the_album_screen() {
-    let mut harness = Harness::launch();
+    // Wide enough for the preview panel, which names the Album.
+    let mut harness = Harness::launch_with_size(120, 30);
     serve_search(&harness);
 
     enter_on_daft_punk_entry(&mut harness, 4);

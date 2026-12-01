@@ -1,5 +1,6 @@
 //! The search popup, opened over the playback screen.
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use ratatui::Frame;
@@ -7,7 +8,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Flex, Layout, Position, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Paragraph, Wrap};
 use ratatui_image::picker::Picker;
 
 use super::cover::{self, Cover};
@@ -45,6 +46,11 @@ pub struct SearchPopup {
     views: Vec<View>,
     /// Why the count of today's searches could not be read or saved.
     cap_problem: Option<String>,
+    /// The selected result's Cover or Picture, once asked for.
+    preview: Option<Cover>,
+    /// Whether the last frame had room for the preview panel: images are
+    /// only asked for when they can be seen.
+    preview_shown: Cell<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -227,6 +233,25 @@ enum Entry<'a> {
     Album(&'a Album),
 }
 
+impl Entry<'_> {
+    /// A Track's Album Cover, an Album's Cover or an Artist's Picture.
+    fn cover(&self) -> Option<&CoverId> {
+        match self {
+            Self::Track(track) => track.cover.as_ref(),
+            Self::Artist(artist) => artist.picture.as_ref(),
+            Self::Album(album) => album.cover.as_ref(),
+        }
+    }
+
+    fn card(&self) -> Card {
+        match self {
+            Self::Track(track) => track_card(track),
+            Self::Artist(artist) => artist_card(artist),
+            Self::Album(album) => album_card(album),
+        }
+    }
+}
+
 enum View {
     Artist(ArtistView),
     Album(AlbumView),
@@ -265,6 +290,8 @@ impl SearchPopup {
             selected: 0,
             views: Vec::new(),
             cap_problem: None,
+            preview: None,
+            preview_shown: Cell::new(false),
         }
     }
 
@@ -335,7 +362,16 @@ impl SearchPopup {
             };
             return match view_key {
                 ViewKey::Back => {
-                    self.views.pop();
+                    let held = match self.views.pop() {
+                        Some(View::Artist(view)) => view.picture,
+                        Some(View::Album(view)) => view.cover,
+                        None => None,
+                    };
+                    // Back on the results, the opened entry is the selected
+                    // one again: its image need not be fetched anew.
+                    if self.views.is_empty() {
+                        self.preview = held;
+                    }
                     KeyOutcome::Handled
                 }
                 ViewKey::Open(album) => {
@@ -362,16 +398,19 @@ impl SearchPopup {
                     return KeyOutcome::Play(track);
                 }
                 Some(Entry::Artist(artist)) => {
+                    let artist = artist.clone();
+                    let picture = take_matching(&mut self.preview, artist.picture.as_ref());
                     self.views.push(View::Artist(ArtistView {
-                        artist: artist.clone(),
-                        picture: None,
+                        artist,
+                        picture,
                         top_tracks: Pending::Due(Some(now)),
                         albums: Pending::Due(Some(now)),
                         selected: 0,
                     }));
                 }
                 Some(Entry::Album(album)) => {
-                    let view = AlbumView::new(album.clone(), now);
+                    let mut view = AlbumView::new(album.clone(), now);
+                    view.cover = take_matching(&mut self.preview, view.album.cover.as_ref());
                     self.views.push(View::Album(view));
                 }
                 Some(Entry::Track(_)) | None => {}
@@ -601,41 +640,47 @@ impl SearchPopup {
         }
     }
 
-    /// The Cover for the header of the view on top, if it is to be asked
-    /// for now: an Album's, or an Artist's Picture drawn as one. Only opened
-    /// views have one: result rows carry none.
-    pub fn due_header_cover(&self) -> Option<&CoverId> {
-        match self.views.last()? {
-            View::Artist(view) if view.picture.is_none() => view.artist.picture.as_ref(),
-            View::Album(view) if view.cover.is_none() => view.album.cover.as_ref(),
-            View::Artist(_) | View::Album(_) => None,
+    /// The Cover or Picture the preview panel is to show and has not asked
+    /// for yet, recorded as asked for: the opened view's, or the selected
+    /// result's. Only what can be seen is asked for, so that browsing does
+    /// not flood Deezer with image requests.
+    pub fn preview_cover_to_fetch(&mut self) -> Option<CoverId> {
+        if !self.open || !self.preview_shown.get() {
+            return None;
         }
-    }
-
-    /// Records that the due header Cover was asked for.
-    pub fn header_cover_sent(&mut self) {
         match self.views.last_mut() {
-            Some(View::Artist(view)) => {
-                view.picture = view.artist.picture.clone().map(Cover::loading)
-            }
-            Some(View::Album(view)) => view.cover = view.album.cover.clone().map(Cover::loading),
+            Some(View::Artist(view)) => return asked_for(&mut view.picture, &view.artist.picture),
+            Some(View::Album(view)) => return asked_for(&mut view.cover, &view.album.cover),
             None => {}
         }
+        let wanted = self
+            .selected_entry()
+            .and_then(|entry| entry.cover().cloned());
+        if self.preview.as_ref().map(Cover::id) == wanted.as_ref() {
+            return None;
+        }
+        // The Cover of an earlier selection is let go of, still on its way
+        // or not: when it arrives, nothing waits for it.
+        self.preview = wanted.clone().map(Cover::loading);
+        wanted
     }
 
-    /// Hands Cover `id` to the opened views waiting for it; `None` when it
+    /// Hands Cover `id` to the previews waiting for it; `None` when it
     /// could not be had.
-    pub fn header_cover_arrived(
+    pub fn preview_cover_arrived(
         &mut self,
         id: &CoverId,
         image: Option<&image::DynamicImage>,
         picker: &Picker,
     ) {
-        let held = self.views.iter_mut().filter_map(|view| match view {
+        let in_views = self.views.iter_mut().filter_map(|view| match view {
             View::Artist(view) => view.picture.as_mut(),
             View::Album(view) => view.cover.as_mut(),
         });
-        for cover in held.filter(|cover| cover.id() == id) {
+        for cover in in_views
+            .chain(self.preview.as_mut())
+            .filter(|cover| cover.id() == id)
+        {
             cover.arrived(image.cloned(), picker);
         }
     }
@@ -691,6 +736,19 @@ impl SearchPopup {
             .flex(Flex::Center)
             .areas(popup);
         let inner = theme::render_panel(frame, popup, accent);
+        let wide = area.width >= PREVIEW_MIN_WIDTH;
+        self.preview_shown.set(wide);
+        let (inner, preview) = if wide {
+            let [list, _, preview] = Layout::horizontal([
+                Constraint::Fill(1),
+                Constraint::Length(2),
+                Constraint::Percentage(PREVIEW_PERCENTAGE),
+            ])
+            .areas(inner);
+            (list, Some(preview))
+        } else {
+            (inner, None)
+        };
         frame.render_widget(
             Span::styled(
                 format!(" {} Search ", icons::SEARCH),
@@ -709,9 +767,24 @@ impl SearchPopup {
             );
         }
         match self.views.last() {
-            Some(View::Artist(view)) => return view.render(frame, inner, accent, playing),
-            Some(View::Album(view)) => return view.render(frame, inner, accent, playing),
+            Some(View::Artist(view)) => {
+                if let Some(preview) = preview {
+                    let card = artist_card(&view.artist);
+                    render_preview(frame, preview, view.picture.as_ref(), &card);
+                }
+                return view.render(frame, inner, accent, playing);
+            }
+            Some(View::Album(view)) => {
+                if let Some(preview) = preview {
+                    let card = album_card(&view.album);
+                    render_preview(frame, preview, view.cover.as_ref(), &card);
+                }
+                return view.render(frame, inner, accent, playing);
+            }
             None => {}
+        }
+        if let (Some(preview), Some(entry)) = (preview, self.selected_entry()) {
+            render_preview(frame, preview, self.preview.as_ref(), &entry.card());
         }
 
         let [field, _, results] = Layout::vertical([
@@ -935,20 +1008,7 @@ impl ArtistView {
 
     /// The Artist's name and details, then their Top Tracks, then their
     /// Albums.
-    fn render(&self, frame: &mut Frame, area: Rect, accent: Color, playing: Option<TrackId>) {
-        let [header, _, list_area] = Layout::vertical([
-            Constraint::Length(HEADER_HEIGHT),
-            Constraint::Length(1),
-            Constraint::Fill(1),
-        ])
-        .areas(area);
-        render_header(
-            frame,
-            header,
-            self.picture.as_ref(),
-            &artist_card(&self.artist),
-            accent,
-        );
+    fn render(&self, frame: &mut Frame, list_area: Rect, accent: Color, playing: Option<TrackId>) {
         let rows = Rows::new(list_area, accent, playing);
         let mut list = SectionList::new(self.selected, rows, &self.artist.name);
         list.section("Top Tracks", &self.top_tracks, track_card);
@@ -995,20 +1055,7 @@ impl AlbumView {
     }
 
     /// The Album's name and details, then its Tracks in order.
-    fn render(&self, frame: &mut Frame, area: Rect, accent: Color, playing: Option<TrackId>) {
-        let [header, _, list] = Layout::vertical([
-            Constraint::Length(HEADER_HEIGHT),
-            Constraint::Length(1),
-            Constraint::Fill(1),
-        ])
-        .areas(area);
-        render_header(
-            frame,
-            header,
-            self.cover.as_ref(),
-            &album_card(&self.album),
-            accent,
-        );
+    fn render(&self, frame: &mut Frame, list: Rect, accent: Color, playing: Option<TrackId>) {
         let lines = match &self.tracks {
             Pending::Due(_) | Pending::Sent => SKELETON_WIDTHS
                 .iter()
@@ -1033,25 +1080,59 @@ impl AlbumView {
     }
 }
 
-/// Rows of an opened Artist's or Album's header: enough for the Cover to
-/// be recognised while leaving most of the popup to the list below.
-const HEADER_HEIGHT: u16 = 6;
+/// Terminal width from which the search popup has room for the preview
+/// panel beside its list; below it, the list keeps the whole width to stay
+/// readable.
+const PREVIEW_MIN_WIDTH: u16 = 110;
+/// Share of the popup's width the preview panel takes.
+const PREVIEW_PERCENTAGE: u16 = 35;
+/// Rows kept under the image for the name and details.
+const PREVIEW_TEXT_HEIGHT: u16 = 4;
 
-/// The Cover, or its placeholder, then the card beside it.
-fn render_header(frame: &mut Frame, area: Rect, cover: Option<&Cover>, card: &Card, accent: Color) {
+/// The Cover, or its placeholder, then the name and details in full under
+/// it.
+fn render_preview(frame: &mut Frame, area: Rect, cover: Option<&Cover>, card: &Card) {
     // Terminal cells are about twice as tall as wide: this keeps it square.
-    let [cover_area, _, card_area] = Layout::horizontal([
-        Constraint::Length(HEADER_HEIGHT * 2),
+    let side = (area.width / 2).min(area.height.saturating_sub(PREVIEW_TEXT_HEIGHT + 1));
+    let [image, _, text] = Layout::vertical([
+        Constraint::Length(side),
         Constraint::Length(1),
         Constraint::Fill(1),
     ])
     .areas(area);
-    cover::render(frame, cover_area, cover);
-    let [card_area] = Layout::vertical([Constraint::Length(CARD_HEIGHT)])
+    let [image] = Layout::horizontal([Constraint::Length(side * 2)])
         .flex(Flex::Center)
-        .areas(card_area);
-    let lines = Rows::new(card_area, accent, None).card(card, false);
-    frame.render_widget(Paragraph::new(lines.to_vec()), card_area);
+        .areas(image);
+    cover::render(frame, image, cover);
+    let name_style = if card.playable {
+        theme::bright_bold()
+    } else {
+        theme::dimmed()
+    };
+    let lines = vec![
+        Line::styled(card.name.clone(), name_style),
+        Line::styled(card.details.clone(), theme::dimmed()),
+    ];
+    frame.render_widget(
+        Paragraph::new(lines).wrap(Wrap { trim: true }).centered(),
+        text,
+    );
+}
+
+/// The Cover `preview` holds, taken out of it if it is Cover `id`, for
+/// an opened entry to show without fetching it again.
+fn take_matching(preview: &mut Option<Cover>, id: Option<&CoverId>) -> Option<Cover> {
+    preview.take_if(|cover| Some(cover.id()) == id)
+}
+
+/// The id of `cover` to ask for, recorded in `held` as asked for, unless
+/// it already was.
+fn asked_for(held: &mut Option<Cover>, cover: &Option<CoverId>) -> Option<CoverId> {
+    if held.is_some() {
+        return None;
+    }
+    *held = cover.clone().map(Cover::loading);
+    cover.clone()
 }
 
 /// `lines`, scrolled just enough for the line before `selection_end` to
