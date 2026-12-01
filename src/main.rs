@@ -7,6 +7,7 @@ use odn::arl_store::{ARL_VARIABLE, ArlStore};
 use odn::clock::SystemClock;
 use odn::config::ConfigFile;
 use odn::deezer::{Arl, Deezer, Endpoints, KeyFingerprint, StreamKeys, WebPlayer};
+use odn::media_controls::{MediaControls, Mpris, Unavailable};
 use odn::player::{Player, SoundCard};
 use odn::search_cap::SearchTimesStore;
 use odn::ui::{App, Services};
@@ -70,6 +71,13 @@ fn play() -> io::Result<()> {
         KeyFingerprint::production(),
         config.decryption_key,
     );
+    // Without a session bus the player works the same, only without its
+    // Media Controls, so there is nothing worth telling the Listener.
+    let media_controls: Box<dyn MediaControls> = match Mpris::start(runtime.handle(), clock.clone())
+    {
+        Ok(mpris) => Box::new(mpris),
+        Err(_) => Box::new(Unavailable),
+    };
     let mut app = App::new(Services {
         clock: clock.clone(),
         deezer: Deezer::new(endpoints, clock, stream_keys).with_max_quality(config.max_quality),
@@ -83,6 +91,7 @@ fn play() -> io::Result<()> {
         search_times_store: SearchTimesStore::default_location()?,
         config_path: config_file.path().to_owned(),
         picker,
+        media_controls,
     });
     // Also installs a panic hook that restores the terminal before the
     // panic message is printed.

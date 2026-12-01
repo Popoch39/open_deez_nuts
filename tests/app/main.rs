@@ -11,6 +11,7 @@ mod artist;
 mod cover;
 mod harness;
 mod listens;
+mod media_controls;
 mod mix;
 mod network_loss;
 mod playback_screen;

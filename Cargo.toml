@@ -1,6 +1,6 @@
 [package]
 name = "odn"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Unofficial terminal music player for paying Deezer subscribers"
 license = "MIT"
@@ -18,6 +18,8 @@ cpal = "0.18"
 # Decodes Covers for ratatui-image, whose API takes the image crate's images.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 md-5 = "0.11"
+# Publishes the Media Controls on the session bus, over tokio like the rest.
+mpris-server = { version = "0.11", features = ["tokio"] }
 ratatui = "0.30"
 # chafa is left out: the mosaic fallback is the plain half-block renderer.
 ratatui-image = { version = "12.0.0-rc.3", default-features = false }
@@ -28,7 +30,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 symphonia = { version = "0.6", default-features = false, features = ["flac", "mp3"] }
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
 toml = "1"
 
 [dev-dependencies]

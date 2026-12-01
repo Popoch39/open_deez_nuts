@@ -7,6 +7,7 @@ mod audio;
 mod clock;
 mod deezer;
 mod media;
+mod media_controls;
 mod temp_dir;
 
 use std::path::PathBuf;
@@ -16,6 +17,7 @@ use std::time::{Duration, Instant};
 use odn::arl_store::ArlStore;
 use odn::config::ConfigFile;
 use odn::deezer::{Arl, Deezer, KeyFingerprint, KeySource, StreamKeys, Timeouts, WebPlayer};
+use odn::media_controls::Command;
 use odn::player::Player;
 use odn::search_cap::SearchTimesStore;
 use odn::ui::{App, Services};
@@ -33,6 +35,7 @@ pub use media::{
     CHANNELS, MP3_SAMPLE_RATE, SAMPLE_RATE, SyntheticMedia, WebPlayerKey, synthetic_media,
     synthetic_media_of, synthetic_mp3,
 };
+pub use media_controls::DesktopControls;
 pub use temp_dir::TempDir;
 
 pub const DEFAULT_WIDTH: u16 = 100;
@@ -174,6 +177,7 @@ impl Launch {
         let clock = Arc::new(ManualClock::new());
         clock.advance(self.later);
         let audio = MemorySink::new();
+        let desktop = DesktopControls::new();
         let deezer = FixtureServer::start();
         if let Some(fixture) = self.account {
             deezer.serve_with_cookie(
@@ -235,6 +239,7 @@ impl Launch {
             // Real image protocols cannot be read back from an in-memory
             // terminal; the mosaic can, cell by cell.
             picker: Picker::halfblocks(),
+            media_controls: Box::new(desktop.clone()),
         });
         let terminal = Terminal::new(TestBackend::new(self.width, self.height))
             .expect("the in-memory terminal cannot fail to open");
@@ -243,6 +248,7 @@ impl Launch {
             terminal,
             clock,
             audio,
+            desktop,
             deezer,
             data_dir: self.data_dir,
             config_dir: self.config_dir,
@@ -282,6 +288,7 @@ pub struct Harness {
     terminal: Terminal<TestBackend>,
     clock: Arc<ManualClock>,
     audio: MemorySink,
+    desktop: DesktopControls,
     deezer: FixtureServer,
     data_dir: TempDir,
     config_dir: TempDir,
@@ -306,6 +313,12 @@ impl Harness {
     pub fn press_with(&mut self, code: KeyCode, modifiers: KeyModifiers) {
         self.app
             .handle_event(Event::Key(KeyEvent::new(code, modifiers)));
+        self.settle();
+    }
+
+    /// The Listener uses a Media Control of the desktop, such as a media key.
+    pub fn send_media_command(&mut self, command: Command) {
+        self.desktop.send(command);
         self.settle();
     }
 
@@ -370,6 +383,11 @@ impl Harness {
 
     pub fn audio(&self) -> &MemorySink {
         &self.audio
+    }
+
+    /// What the desktop's Media Controls were shown.
+    pub fn desktop(&self) -> &DesktopControls {
+        &self.desktop
     }
 
     pub fn deezer(&self) -> &FixtureServer {
