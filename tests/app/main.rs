@@ -4,6 +4,7 @@
 
 mod support;
 
+mod accent;
 mod album;
 mod arl_expiry;
 mod artist;

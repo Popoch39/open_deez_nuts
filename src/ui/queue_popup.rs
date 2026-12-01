@@ -93,7 +93,7 @@ impl QueuePopup {
             .iter()
             .skip(first)
             .take(visible_cards)
-            .flat_map(|track| track_card(track, false))
+            .flat_map(|track| track_card(track, None))
             .collect();
         frame.render_widget(Paragraph::new(lines), inner);
     }

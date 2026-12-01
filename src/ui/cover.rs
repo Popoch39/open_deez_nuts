@@ -6,19 +6,22 @@ use std::cell::RefCell;
 use image::DynamicImage;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
+use ratatui::style::Color;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Paragraph};
 use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 use ratatui_image::{Resize, StatefulImage};
 
-use super::{icons, theme};
+use super::{accent_of, icons, theme};
 use crate::deezer::CoverId;
 
 /// The Cover of the current Track's Album, held in memory only.
 pub struct Cover {
     id: CoverId,
     image: Image,
+    /// Taken from the image once it has arrived.
+    accent: Option<Color>,
 }
 
 enum Image {
@@ -35,6 +38,7 @@ impl Cover {
         Self {
             id,
             image: Image::Loading,
+            accent: None,
         }
     }
 
@@ -42,13 +46,27 @@ impl Cover {
         &self.id
     }
 
+    /// `None` until the image has arrived, and when it could not be had.
+    pub fn accent(&self) -> Option<Color> {
+        self.accent
+    }
+
     /// `image` is `None` when the Cover could not be had.
     pub fn arrived(&mut self, image: Option<DynamicImage>, picker: &Picker) {
+        self.accent = image.as_ref().map(accent_of);
         self.image = match image {
             Some(image) => Image::Loaded(Box::new(RefCell::new(picker.new_resize_protocol(image)))),
             None => Image::Missing,
         };
     }
+}
+
+/// The accent for whatever `cover` is held: the default one until a Cover
+/// has arrived to take it from.
+pub fn accent(cover: Option<&Cover>) -> Color {
+    cover
+        .and_then(Cover::accent)
+        .unwrap_or(theme::DEFAULT_ACCENT)
 }
 
 /// The Cover in `area`, or a placeholder while there is none to show.

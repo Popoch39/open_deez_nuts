@@ -8,7 +8,7 @@ use crate::support::{Harness, SAMPLE_RATE, SyntheticMedia, read_fixture, synthet
 
 /// What the Visualizer's bars are drawn with, from an eighth of a row to a
 /// full one.
-const BAR_GLYPHS: &str = "▁▂▃▄▅▆▇█";
+pub(crate) const BAR_GLYPHS: &str = "▁▂▃▄▅▆▇█";
 
 /// `seconds` of a 440 Hz tone, after `silent_seconds` of silence.
 fn tone_after(silent_seconds: usize, seconds: usize) -> SyntheticMedia {
@@ -24,7 +24,7 @@ fn tone_after(silent_seconds: usize, seconds: usize) -> SyntheticMedia {
 }
 
 /// `seconds` of white noise, loud in every band.
-fn noise(seconds: usize) -> SyntheticMedia {
+pub(crate) fn noise(seconds: usize) -> SyntheticMedia {
     synthetic_media_of(TRACK_ID, seconds, |frame, channel| {
         // A linear congruential generator: random enough to be heard as
         // noise, and the same on every run.

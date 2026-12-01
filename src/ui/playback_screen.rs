@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
+use ratatui::style::Color;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
 
@@ -45,7 +46,7 @@ pub fn render(
     volume_problem: Option<&str>,
     offline: bool,
 ) {
-    let accent = theme::DEFAULT_ACCENT;
+    let accent = cover::accent(now_playing.and_then(|now_playing| now_playing.cover));
     let mut block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(theme::border())
@@ -114,12 +115,19 @@ pub fn render(
         .centered(),
         details,
     );
-    frame.render_widget(state_line(&now_playing.state), state);
+    frame.render_widget(state_line(&now_playing.state, accent), state);
     match &now_playing.state {
-        State::Loading => render_progress(frame, progress, Duration::ZERO, Some(track.duration)),
+        State::Loading => render_progress(
+            frame,
+            progress,
+            accent,
+            Duration::ZERO,
+            Some(track.duration),
+        ),
         State::Playing(playing) => render_progress(
             frame,
             progress,
+            accent,
             playing.elapsed,
             playing.total.or(Some(track.duration)),
         ),
@@ -129,6 +137,7 @@ pub fn render(
         frame,
         lower_half.inner(Margin::new(MARGIN, 0)),
         now_playing.heard_audio.as_ref(),
+        accent,
     );
     if let Some(next) = next {
         frame.render_widget(
@@ -184,13 +193,12 @@ fn render_empty_state(frame: &mut Frame, area: Rect) {
     frame.render_widget(empty_state, middle);
 }
 
-fn state_line<'a>(state: &State<'a>) -> Paragraph<'a> {
+fn state_line<'a>(state: &State<'a>, accent: Color) -> Paragraph<'a> {
     let line = match state {
         State::Loading => Line::styled(format!("{} Loading…", icons::LOADING), theme::dimmed()),
-        State::Playing(Progress { paused: true, .. }) => Line::styled(
-            format!("{} Paused", icons::PAUSE),
-            theme::title(theme::DEFAULT_ACCENT),
-        ),
+        State::Playing(Progress { paused: true, .. }) => {
+            Line::styled(format!("{} Paused", icons::PAUSE), theme::title(accent))
+        }
         State::Playing(_) => Line::styled(format!("{} Playing", icons::PLAY), theme::dimmed()),
         State::Failed(message) => Line::styled(
             format!("{} {message}", icons::WARNING),
@@ -201,7 +209,13 @@ fn state_line<'a>(state: &State<'a>) -> Paragraph<'a> {
 }
 
 /// `0:42 ━━━━━━━──────────── 3:46`
-fn render_progress(frame: &mut Frame, area: Rect, elapsed: Duration, total: Option<Duration>) {
+fn render_progress(
+    frame: &mut Frame,
+    area: Rect,
+    accent: Color,
+    elapsed: Duration,
+    total: Option<Duration>,
+) {
     let elapsed_text = format_duration(elapsed);
     let total_text = total.map_or_else(|| "-:--".to_owned(), format_duration);
     let bar_width = usize::from(area.width)
@@ -215,7 +229,7 @@ fn render_progress(frame: &mut Frame, area: Rect, elapsed: Duration, total: Opti
         Line::from(vec![
             Span::raw(elapsed_text),
             Span::raw(" "),
-            Span::styled("━".repeat(filled), theme::title(theme::DEFAULT_ACCENT)),
+            Span::styled("━".repeat(filled), theme::title(accent)),
             Span::styled("─".repeat(bar_width - filled), theme::border()),
             Span::raw(" "),
             Span::raw(total_text),

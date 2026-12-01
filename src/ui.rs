@@ -1,6 +1,7 @@
 //! The terminal UI. Depends on the player and the Deezer layer, never the
 //! other way round.
 
+mod accent;
 mod app;
 mod cover;
 mod footer;
@@ -12,4 +13,5 @@ mod sign_in_screen;
 mod theme;
 mod visualizer;
 
+pub use accent::accent_of;
 pub use app::{App, Services};

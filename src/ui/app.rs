@@ -11,7 +11,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph, Wrap};
 use ratatui_image::picker::Picker;
 
-use super::cover::Cover;
+use super::cover::{self, Cover};
 use super::playback_screen::{self, NowPlaying};
 use super::queue_popup::QueuePopup;
 use super::search_popup::{KeyOutcome, SearchId, SearchPopup};
@@ -1460,7 +1460,8 @@ impl App {
             playback_screen::render_notice(frame, main, &notice.text);
         }
         let key_hints = if self.search.is_open() {
-            self.search.render(frame, main);
+            self.search
+                .render(frame, main, cover::accent(self.cover.as_ref()));
             self.search.key_hints()
         } else if self.queue_popup.is_open() {
             let upcoming: Vec<_> = self.queue.iter().flat_map(Queue::upcoming).collect();

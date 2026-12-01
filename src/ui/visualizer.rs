@@ -2,6 +2,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::style::Color;
 use ratatui::text::{Line, Span};
 
 use super::theme;
@@ -13,7 +14,7 @@ const GAP: u16 = 1;
 const EIGHTHS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
 /// Draws one bar per few columns of `area`, at rest when nothing is heard.
-pub fn render(frame: &mut Frame, area: Rect, heard: Option<&HeardAudio>) {
+pub fn render(frame: &mut Frame, area: Rect, heard: Option<&HeardAudio>, accent: Color) {
     let Some(heard) = heard else {
         return;
     };
@@ -29,7 +30,7 @@ pub fn render(frame: &mut Frame, area: Rect, heard: Option<&HeardAudio>) {
     // Centred, so that the spare columns are split between both sides.
     let used = bars * (BAR_WIDTH + GAP) - GAP;
     let left = area.x + (area.width - used) / 2;
-    let style = theme::title(theme::DEFAULT_ACCENT);
+    let style = theme::title(accent);
     for row in 0..area.height {
         // Eighths of a bar below this row's bottom.
         let below = u32::from(area.height - 1 - row) * 8;
