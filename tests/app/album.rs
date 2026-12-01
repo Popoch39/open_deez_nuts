@@ -7,7 +7,9 @@ use ratatui::style::{Color, Modifier};
 
 use crate::listens::{accept_listens, listens};
 use crate::mix::{MIX_CALL, RECORDED_MIX, next_line, serve_media_of, starts_with_samples_of};
-use crate::search::{selected_rows, selected_track};
+use crate::search::{
+    placeholder_cards, popup_shows, selected_rows, selected_track, shimmer, spinner_beside,
+};
 use crate::support::{Harness, Upstream};
 use crate::visual_language::assert_footer_keys_are_badges;
 
@@ -354,4 +356,34 @@ fn a_track_played_from_an_album_is_reported_as_played_from_its_album_page() {
     assert_eq!(listens[0]["media"]["id"], DIGITAL_LOVE.to_string());
     assert_eq!(listens[0]["ctxt"]["t"], "album_page");
     assert_eq!(listens[0]["ctxt"]["id"], "302127");
+}
+
+#[test]
+fn an_albums_tracks_load_with_the_same_placeholders_shimmer_and_spinner_as_the_search() {
+    let mut harness = Harness::launch();
+    serve_search_and_album(&harness);
+    harness
+        .deezer()
+        .hold(Upstream::PublicApi, "GET", ALBUM_CALL);
+
+    open_discovery(&mut harness);
+    harness.advance(Duration::from_millis(10));
+
+    let screen = harness.screen();
+    assert!(placeholder_cards(&harness, "tracks") >= 1, "{screen}");
+    assert!(spinner_beside(&harness, "tracks").is_some(), "{screen}");
+    let (tint, before) = shimmer(&harness, &["tracks"]);
+    harness.advance(Duration::from_millis(250));
+    let (_, after) = shimmer(&harness, &["tracks"]);
+    assert_ne!(before, after, "{}", harness.screen());
+
+    harness
+        .deezer()
+        .release(Upstream::PublicApi, "GET", ALBUM_CALL);
+    harness.advance(Duration::from_millis(10));
+
+    let screen = harness.screen();
+    assert!(screen.contains("1. One More Time"), "{screen}");
+    assert_eq!(spinner_beside(&harness, "tracks"), None, "{screen}");
+    assert!(!popup_shows(&harness, tint), "{screen}");
 }

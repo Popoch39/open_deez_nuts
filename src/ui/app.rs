@@ -257,7 +257,7 @@ impl App {
                 ));
             }
         }
-        let mut search = SearchPopup::new();
+        let mut search = SearchPopup::new(services.clock.now());
         let search_cap = match services.search_times_store.load() {
             Ok(sent) => SearchCap::new(sent),
             // Searching stays possible; the Listener is told the count may

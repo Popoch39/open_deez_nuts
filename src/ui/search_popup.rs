@@ -45,6 +45,9 @@ pub struct SearchPopup {
     views: Vec<View>,
     /// Why the count of today's searches could not be read or saved.
     cap_problem: Option<String>,
+    /// What the loading animations are timed from, so that they are drawn
+    /// from the clock alone.
+    epoch: Instant,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -253,7 +256,7 @@ struct AlbumView {
 impl SearchPopup {
     /// Open, so that the Listener can type a search as soon as the player
     /// starts.
-    pub fn new() -> Self {
+    pub fn new(now: Instant) -> Self {
         Self {
             open: true,
             focus: Focus::Field,
@@ -265,6 +268,7 @@ impl SearchPopup {
             selected: 0,
             views: Vec::new(),
             cap_problem: None,
+            epoch: now,
         }
     }
 
@@ -708,9 +712,10 @@ impl SearchPopup {
                 },
             );
         }
+        let since = now.saturating_duration_since(self.epoch);
         match self.views.last() {
-            Some(View::Artist(view)) => return view.render(frame, inner, accent, playing),
-            Some(View::Album(view)) => return view.render(frame, inner, accent, playing),
+            Some(View::Artist(view)) => return view.render(frame, inner, accent, playing, since),
+            Some(View::Album(view)) => return view.render(frame, inner, accent, playing, since),
             None => {}
         }
 
@@ -741,19 +746,22 @@ impl SearchPopup {
     }
 
     fn render_results(&self, frame: &mut Frame, area: Rect, rows: Rows, now: Instant) {
+        let since = now.saturating_duration_since(self.epoch);
         let lines = match &self.results {
             Results::Idle => Vec::new(),
-            Results::Loading => SKELETON_WIDTHS
-                .iter()
-                .flat_map(|&(name, details)| skeleton_card(name, details))
-                .collect(),
+            Results::Loading => {
+                let list = SectionList::new(self.selected, rows, &self.searched, since);
+                let (tracks, artists, albums) = (Pending::Sent, Pending::Sent, Pending::Sent);
+                return render_sections(list, frame, area, &tracks, &artists, &albums);
+            }
             Results::Loaded {
                 tracks,
                 artists,
                 albums,
             } => {
-                self.render_loaded(frame, area, rows, tracks, artists, albums);
-                return;
+                let list = SectionList::new(self.selected, rows, &self.searched, since);
+                let tracks = Pending::Loaded(tracks.as_slice());
+                return render_sections(list, frame, area, &tracks, artists, albums);
             }
             Results::Failed(message) => vec![failure(message.clone())],
             Results::Offline => vec![
@@ -793,23 +801,21 @@ impl SearchPopup {
         };
         frame.render_widget(Paragraph::new(lines), area);
     }
+}
 
-    /// The Tracks, then the Artists, then the Albums, each under a heading.
-    fn render_loaded(
-        &self,
-        frame: &mut Frame,
-        area: Rect,
-        rows: Rows,
-        tracks: &[Track],
-        artists: &Pending<Vec<Artist>>,
-        albums: &Pending<Vec<Album>>,
-    ) {
-        let mut list = SectionList::new(self.selected, rows, &self.searched);
-        list.section("Tracks", &Pending::Loaded(tracks), track_card);
-        list.section("Artists", artists, artist_card);
-        list.section("Albums", albums, album_card);
-        list.render(frame, area);
-    }
+/// The Tracks, then the Artists, then the Albums, each under a heading.
+fn render_sections(
+    mut list: SectionList,
+    frame: &mut Frame,
+    area: Rect,
+    tracks: &Pending<&[Track]>,
+    artists: &Pending<Vec<Artist>>,
+    albums: &Pending<Vec<Album>>,
+) {
+    list.section("Tracks", tracks, track_card);
+    list.section("Artists", artists, artist_card);
+    list.section("Albums", albums, album_card);
+    list.render(frame, area);
 }
 
 /// Sections of two-line cards under headings, with one selection running
@@ -823,10 +829,15 @@ struct SectionList<'a> {
     /// The line after the selected card.
     selection_end: usize,
     searched: &'a str,
+    /// Where the loading animations are in their cycle.
+    since: Duration,
+    /// The line where the first section's placeholders go, if it is still
+    /// loading: as many as the height leaves once every section is laid out.
+    fill_at: Option<usize>,
 }
 
 impl<'a> SectionList<'a> {
-    fn new(selected: usize, rows: Rows, searched: &'a str) -> Self {
+    fn new(selected: usize, rows: Rows, searched: &'a str, since: Duration) -> Self {
         Self {
             lines: Vec::new(),
             selected,
@@ -834,6 +845,8 @@ impl<'a> SectionList<'a> {
             next_index: 0,
             selection_end: 0,
             searched,
+            since,
+            fill_at: None,
         }
     }
 
@@ -843,14 +856,27 @@ impl<'a> SectionList<'a> {
         items: &Pending<L>,
         card: impl Fn(&T) -> Card,
     ) {
-        if !self.lines.is_empty() {
+        let first = self.lines.is_empty();
+        if !first {
             self.lines.push(Line::default());
         }
-        self.lines.push(heading(name));
+        let loading = matches!(items, Pending::Due(_) | Pending::Sent);
+        let mut heading = heading(name);
+        if loading {
+            heading.push_span(Span::raw(" "));
+            heading.push_span(Span::styled(
+                spinner_frame(self.since),
+                Style::new().fg(self.rows.accent),
+            ));
+        }
+        self.lines.push(heading);
         match items {
+            Pending::Due(_) | Pending::Sent if first => self.fill_at = Some(self.lines.len()),
             Pending::Due(_) | Pending::Sent => {
-                let (name, details) = SKELETON_WIDTHS[0];
-                self.lines.extend(skeleton_card(name, details));
+                for index in 0..PLACEHOLDERS {
+                    let card = placeholder_card(index, self.rows.accent, self.since);
+                    self.lines.extend(card);
+                }
             }
             Pending::Loaded(items) if items.as_ref().is_empty() => {
                 self.lines.push(empty_section(name, self.searched));
@@ -871,7 +897,18 @@ impl<'a> SectionList<'a> {
         }
     }
 
-    fn render(self, frame: &mut Frame, area: Rect) {
+    fn render(mut self, frame: &mut Frame, area: Rect) {
+        if let Some(at) = self.fill_at {
+            let room = usize::from(area.height).saturating_sub(self.lines.len());
+            let count = (room / usize::from(CARD_HEIGHT)).max(1);
+            let cards =
+                (0..count).flat_map(|index| placeholder_card(index, self.rows.accent, self.since));
+            let before = self.lines.len();
+            self.lines.splice(at..at, cards);
+            if self.selection_end > at {
+                self.selection_end += self.lines.len() - before;
+            }
+        }
         frame.render_widget(scrolled_to(self.lines, self.selection_end, area), area);
     }
 }
@@ -935,7 +972,14 @@ impl ArtistView {
 
     /// The Artist's name and details, then their Top Tracks, then their
     /// Albums.
-    fn render(&self, frame: &mut Frame, area: Rect, accent: Color, playing: Option<TrackId>) {
+    fn render(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        accent: Color,
+        playing: Option<TrackId>,
+        since: Duration,
+    ) {
         let [header, _, list_area] = Layout::vertical([
             Constraint::Length(HEADER_HEIGHT),
             Constraint::Length(1),
@@ -950,7 +994,7 @@ impl ArtistView {
             accent,
         );
         let rows = Rows::new(list_area, accent, playing);
-        let mut list = SectionList::new(self.selected, rows, &self.artist.name);
+        let mut list = SectionList::new(self.selected, rows, &self.artist.name, since);
         list.section("Top Tracks", &self.top_tracks, track_card);
         list.section("Albums", &self.albums, album_card);
         list.render(frame, list_area);
@@ -995,8 +1039,15 @@ impl AlbumView {
     }
 
     /// The Album's name and details, then its Tracks in order.
-    fn render(&self, frame: &mut Frame, area: Rect, accent: Color, playing: Option<TrackId>) {
-        let [header, _, list] = Layout::vertical([
+    fn render(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        accent: Color,
+        playing: Option<TrackId>,
+        since: Duration,
+    ) {
+        let [header, _, list_area] = Layout::vertical([
             Constraint::Length(HEADER_HEIGHT),
             Constraint::Length(1),
             Constraint::Fill(1),
@@ -1009,27 +1060,23 @@ impl AlbumView {
             &album_card(&self.album),
             accent,
         );
-        let lines = match &self.tracks {
-            Pending::Due(_) | Pending::Sent => SKELETON_WIDTHS
-                .iter()
-                .flat_map(|&(name, details)| skeleton_card(name, details))
-                .collect(),
-            Pending::Failed(message) => vec![failure(message.clone())],
-            Pending::Loaded(tracks) => {
-                let rows = Rows::new(list, accent, playing);
-                let lines: Vec<_> = tracks
+        // Numbered by their place on the Album, which a card cannot know.
+        let cards = match &self.tracks {
+            Pending::Due(due) => Pending::Due(*due),
+            Pending::Sent => Pending::Sent,
+            Pending::Loaded(tracks) => Pending::Loaded(
+                tracks
                     .iter()
                     .enumerate()
-                    .flat_map(|(index, track)| {
-                        rows.card(&album_track_card(index + 1, track), index == self.selected)
-                    })
-                    .collect();
-                let selection_end = (self.selected + 1) * usize::from(CARD_HEIGHT);
-                frame.render_widget(scrolled_to(lines, selection_end, list), list);
-                return;
-            }
+                    .map(|(index, track)| album_track_card(index + 1, track))
+                    .collect::<Vec<_>>(),
+            ),
+            Pending::Failed(message) => Pending::Failed(message.clone()),
         };
-        frame.render_widget(Paragraph::new(lines), list);
+        let rows = Rows::new(list_area, accent, playing);
+        let mut list = SectionList::new(self.selected, rows, &self.album.title, since);
+        list.section("Tracks", &cards, Card::clone);
+        list.render(frame, list_area);
     }
 }
 
@@ -1097,6 +1144,7 @@ fn notice(icon: &'static str, text: String, style: Style) -> Line<'static> {
 pub(super) const CARD_HEIGHT: u16 = 2;
 
 /// What a card shows, before it is fitted to the width of its list.
+#[derive(Clone)]
 pub(super) struct Card {
     kind: Kind,
     name: String,
@@ -1251,15 +1299,57 @@ pub(super) const CARD_MARGIN: &str = "  ";
 
 /// Name and details widths of the placeholder cards, uneven so that they
 /// read as text to come rather than as a bar.
-const SKELETON_WIDTHS: [(usize, usize); 4] = [(24, 36), (18, 30), (28, 34), (16, 26)];
+const PLACEHOLDER_WIDTHS: [(usize, usize); 4] = [(24, 36), (18, 30), (28, 34), (16, 26)];
 
-fn skeleton_card(name_width: usize, details_width: usize) -> [Line<'static>; 2] {
-    [name_width, details_width].map(|width| {
-        Line::from(vec![
-            Span::raw(CARD_MARGIN),
-            Span::styled("▒".repeat(width), theme::border()),
-        ])
-    })
+/// Placeholder cards of a loading section other than the first: enough to
+/// show what is coming without pushing the sections below out of sight.
+const PLACEHOLDERS: usize = 3;
+
+/// Columns the shimmer sweeps: up to the end of the widest placeholder.
+const SHIMMER_SPAN: usize = CARD_MARGIN.len() + 2 + 36;
+const SHIMMER_WIDTH: usize = 8;
+const SHIMMER_PERIOD: Duration = Duration::from_secs(1);
+
+const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const SPINNER_FRAME: Duration = Duration::from_millis(80);
+
+fn spinner_frame(since: Duration) -> &'static str {
+    let frame = since.as_millis() / SPINNER_FRAME.as_millis();
+    SPINNER[(frame % SPINNER.len() as u128) as usize]
+}
+
+/// The `index`th placeholder of a section: shaped like a card, with bars
+/// where its icon, name and details will be, and the shimmer over them.
+fn placeholder_card(index: usize, accent: Color, since: Duration) -> [Line<'static>; 2] {
+    let (name, details) = PLACEHOLDER_WIDTHS[index % PLACEHOLDER_WIDTHS.len()];
+    let phase = (since.as_secs_f32() / SHIMMER_PERIOD.as_secs_f32()).fract();
+    let band_start = phase * SHIMMER_SPAN as f32;
+    let bar = |column: usize| {
+        // Wraps around, so that some bar is always under the band.
+        let into_band = (column as f32 - band_start).rem_euclid(SHIMMER_SPAN as f32);
+        let tint = if into_band < SHIMMER_WIDTH as f32 {
+            theme::shimmer(accent)
+        } else {
+            theme::placeholder(accent)
+        };
+        Span::styled(" ", Style::new().bg(tint))
+    };
+    let icon = CARD_MARGIN.len();
+    let text = icon + 2;
+    let line = |bars: &mut dyn Iterator<Item = usize>| {
+        let mut spans = vec![Span::raw(CARD_MARGIN)];
+        let mut column = icon;
+        for at in bars {
+            spans.push(Span::raw(" ".repeat(at - column)));
+            spans.push(bar(at));
+            column = at + 1;
+        }
+        Line::from(spans)
+    };
+    [
+        line(&mut std::iter::once(icon).chain(text..text + name)),
+        line(&mut (text..text + details)),
+    ]
 }
 
 /// Whole minutes, rounded up so that the wait is never shorter than said.
