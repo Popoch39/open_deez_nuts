@@ -29,9 +29,6 @@ const CAP_FALL_SPEED: f32 = 1.0;
 const CAP: char = '▁';
 /// The share of the band the reflection takes, under the bars.
 const REFLECTION_SHARE: u16 = 3;
-/// How far the gradient goes from the accent towards the background, at
-/// the top of the band.
-const TOP_FADE: f32 = 0.7;
 /// How much darker the reflection is than the bar it mirrors.
 const REFLECTION_FADE: f32 = 0.6;
 
@@ -194,5 +191,5 @@ fn draw(frame: &mut Frame, area: Rect, levels: &[f32], caps: &[f32], accent: Col
 /// darker towards the top of the band.
 fn gradient(accent: Color, row: u16, bar_rows: u16) -> Color {
     let height = f32::from(row) / f32::from(bar_rows.saturating_sub(1).max(1));
-    theme::blend(accent, theme::BACKGROUND, TOP_FADE * height)
+    theme::gradient(accent, 1.0 - height)
 }
