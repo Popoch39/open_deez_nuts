@@ -200,7 +200,7 @@ fn the_artist_screen_header_shows_the_artists_picture_like_a_cover() {
     open_daft_punk(&mut harness);
 
     let screen = harness.screen();
-    assert!(screen.contains("Top Tracks"), "{screen}");
+    assert!(screen.contains("top tracks"), "{screen}");
     let cells = cells_of(&harness, BLUE);
     assert!(cells > DRAWN, "{cells} cells of the picture\n{screen}");
     assert_eq!(image_targets(&harness), [picture_target(DAFT_PUNK_PICTURE)]);

@@ -10,6 +10,9 @@ use ratatui::widgets::{Block, Clear};
 /// terminal's own background, which it cannot read.
 pub const BACKGROUND: Color = Color::Rgb(0x1a, 0x1b, 0x26);
 pub const FOREGROUND: Color = Color::Rgb(0xc0, 0xca, 0xf5);
+/// Names that are not selected: softer than the foreground, brighter
+/// than the details under them.
+pub const SOFT: Color = Color::Rgb(0xa9, 0xb1, 0xd6);
 pub const COMMENT: Color = Color::Rgb(0x56, 0x5f, 0x89);
 pub const BORDER: Color = Color::Rgb(0x3b, 0x42, 0x61);
 pub const RED: Color = Color::Rgb(0xf7, 0x76, 0x8e);
@@ -27,6 +30,20 @@ pub fn dimmed() -> Style {
 
 pub fn bold() -> Style {
     Style::new().add_modifier(Modifier::BOLD)
+}
+
+/// What stands out of a list: the selected name.
+pub fn bright_bold() -> Style {
+    Style::new().fg(FOREGROUND).add_modifier(Modifier::BOLD)
+}
+
+pub fn soft() -> Style {
+    Style::new().fg(SOFT)
+}
+
+/// Section headings structure a list without competing with its names.
+pub fn heading() -> Style {
+    dimmed().add_modifier(Modifier::BOLD)
 }
 
 pub fn border() -> Style {

@@ -10,6 +10,7 @@ use ratatui::style::{Color, Modifier};
 use crate::cover::{AERODYNAMIC_PICTURE, BLUE, PICTURE, RED, serve_cover, serve_search_with_cover};
 use crate::mix::serve_track_and_mix;
 use crate::playing::{PAUSE, SEARCH_TITLE, TRACK_SECONDS, play_first_result};
+use crate::search::selection_tint;
 use crate::support::{ACCOUNT_CALL, Harness, Launch, REJECTED_ARL, TEST_ARL, Upstream};
 
 /// What the old frames were drawn with.
@@ -22,8 +23,6 @@ const PRODUCT_NAME: &str = "odn";
 const MASK: &str = "••••";
 /// Muted help text on the sign-in screen.
 const SIGN_IN_HELP: &str = "cookie named arl";
-/// What marks the selected result.
-const SELECTION: &str = "▌";
 
 /// Where `text` first appears on screen, as (column, row).
 pub(crate) fn position_of(harness: &Harness, text: &str) -> (u16, u16) {
@@ -118,7 +117,6 @@ pub(crate) fn assert_footer_keys_are_badges(harness: &Harness) {
 /// screen: (panel, selection, badge, overlay).
 fn tints(harness: &Harness) -> [Color; 4] {
     let (title_x, title_y) = position_of(harness, SEARCH_TITLE);
-    let (selection_x, selection_y) = position_of(harness, SELECTION);
     let (_, height) = harness.size();
     let badge = cells(harness)
         .filter(|&(_, y)| y == height - 1)
@@ -127,7 +125,7 @@ fn tints(harness: &Harness) -> [Color; 4] {
         .unwrap_or_else(|| panic!("no badge\n{}", harness.screen()));
     [
         harness.cell(title_x, title_y).bg,
-        harness.cell(selection_x, selection_y).bg,
+        selection_tint(harness),
         badge,
         harness.cell(0, height / 2).bg,
     ]

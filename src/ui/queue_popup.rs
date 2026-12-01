@@ -10,9 +10,9 @@ use ratatui::style::Color;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::search_popup::{CARD_HEIGHT, CARD_MARGIN, track_card};
+use super::search_popup::{CARD_HEIGHT, CARD_MARGIN, Rows, track_card};
 use super::{icons, theme};
-use crate::deezer::Track;
+use crate::deezer::{Track, TrackId};
 
 pub struct QueuePopup {
     open: bool,
@@ -61,8 +61,16 @@ impl QueuePopup {
     }
 
     /// `upcoming`: the Tracks of the Queue, in the order they will play.
-    /// `accent`: what the panel is tinted from.
-    pub fn render(&self, frame: &mut Frame, area: Rect, upcoming: &[&Track], accent: Color) {
+    /// `accent`: what the panel is tinted from. `playing`: the Track now
+    /// playing, marked if it is queued again.
+    pub fn render(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        upcoming: &[&Track],
+        accent: Color,
+        playing: Option<TrackId>,
+    ) {
         let [popup] = Layout::horizontal([Constraint::Percentage(70)])
             .flex(Flex::Center)
             .areas(area);
@@ -88,11 +96,12 @@ impl QueuePopup {
         // The Queue shrinks as Tracks are played, so a scroll position kept
         // from before may now be past the end.
         let first = self.first.min(upcoming.len().saturating_sub(visible_cards));
+        let rows = Rows::new(inner, accent, playing);
         let lines: Vec<_> = upcoming
             .iter()
             .skip(first)
             .take(visible_cards)
-            .flat_map(|track| track_card(track, None))
+            .flat_map(|track| rows.card(&track_card(track), false))
             .collect();
         frame.render_widget(Paragraph::new(lines), inner);
     }

@@ -14,12 +14,21 @@ use crate::playback_screen::KNOB;
 use crate::playing::{
     PAUSE, TRACK_SECONDS, play_first_result, recorded_media_urls, serve_media, serve_track,
 };
+use crate::search::selection_tint;
 use crate::support::Harness;
 use crate::visualizer::{baseline, drawn, noise};
 
 const TOKYO_NIGHT_BLUE: Color = Color::Rgb(0x7a, 0xa2, 0xf7);
-/// What marks the selected result.
-const SELECTION: &str = "▌";
+/// What marks the Track now playing wherever it is listed.
+const PLAYING: &str = "●";
+
+/// Whether `tint` leans towards red rather than blue.
+fn leans_red(tint: Color) -> bool {
+    let Color::Rgb(red, _, blue) = tint else {
+        panic!("{tint:?} is not a true colour");
+    };
+    red > blue
+}
 
 /// The accent a Cover of a single `color` gives, from the pure extraction
 /// tested on its own.
@@ -88,7 +97,8 @@ fn the_selection_takes_the_accent_of_the_cover() {
 
     harness.press(KeyCode::Char('/'));
 
-    assert_drawn_in(&harness, &[SELECTION], accent_of_cover(RED));
+    assert_drawn_in(&harness, &[PLAYING], accent_of_cover(RED));
+    assert!(leans_red(selection_tint(&harness)), "{}", harness.screen());
 }
 
 #[test]
@@ -101,7 +111,8 @@ fn the_accent_is_the_default_blue_when_nothing_is_playing() {
 
     harness.advance(PAUSE);
 
-    assert_drawn_in(&harness, &[SELECTION], TOKYO_NIGHT_BLUE);
+    assert!(!leans_red(selection_tint(&harness)), "{}", harness.screen());
+    assert!(colours_of(&harness, &[PLAYING]).is_empty());
 }
 
 #[test]
@@ -144,5 +155,5 @@ fn the_accent_changes_with_the_track() {
     harness.press(KeyCode::Char('/'));
 
     assert_ne!(accent_of_cover(BLUE), accent_of_cover(RED));
-    assert_drawn_in(&harness, &[SELECTION], accent_of_cover(BLUE));
+    assert!(!leans_red(selection_tint(&harness)), "{}", harness.screen());
 }

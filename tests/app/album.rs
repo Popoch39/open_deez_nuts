@@ -7,6 +7,7 @@ use ratatui::style::{Color, Modifier};
 
 use crate::listens::{accept_listens, listens};
 use crate::mix::{MIX_CALL, RECORDED_MIX, next_line, serve_media_of, starts_with_samples_of};
+use crate::search::{selected_rows, selected_track};
 use crate::support::{Harness, Upstream};
 use crate::visual_language::assert_footer_keys_are_badges;
 
@@ -122,14 +123,47 @@ fn search_results_show_albums_alongside_tracks_as_cards() {
     let name_y = details_y - 1;
     let name_line = screen.lines().nth(usize::from(name_y)).unwrap_or_default();
     assert!(name_line.contains("Discovery"), "{screen}");
+    // Not selected: only the selected name is bold.
     assert!(
-        harness
+        !harness
             .cell(details_x, name_y)
             .modifier
             .contains(Modifier::BOLD)
     );
     assert_eq!(harness.cell(details_x, details_y).fg, TOKYO_NIGHT_COMMENT);
     assert!(position_of(&harness, "Random Access Memories").1 < name_y);
+}
+
+#[test]
+fn an_opened_albums_tracks_are_cards_with_the_same_selection_as_the_search() {
+    let mut harness = Harness::launch();
+    serve_search_and_album(&harness);
+    open_discovery(&mut harness);
+
+    harness.press(KeyCode::Down);
+
+    let screen = harness.screen();
+    assert_eq!(selected_track(&harness), "2. Aerodynamic", "{screen}");
+    let (x, y) = position_of(&harness, "2. Aerodynamic");
+    assert_eq!(selected_rows(&harness), [y, y + 1], "{screen}");
+    assert_ne!(harness.cell(x - 2, y).symbol().trim(), "", "{screen}");
+    assert!(!screen.contains("▌"), "{screen}");
+}
+
+#[test]
+fn the_track_now_playing_is_marked_in_its_album() {
+    let mut harness = Harness::launch();
+    serve_search_and_album(&harness);
+    serve_media_of(&harness, AERODYNAMIC);
+    play_discovery_from(&mut harness, 1);
+
+    harness.press(KeyCode::Char('/'));
+
+    let screen = harness.screen();
+    let (x, y) = position_of(&harness, "2. Aerodynamic");
+    assert_eq!(harness.cell(x - 2, y).symbol(), "●", "{screen}");
+    let (x, y) = position_of(&harness, "3. Digital Love");
+    assert_ne!(harness.cell(x - 2, y).symbol(), "●", "{screen}");
 }
 
 #[test]

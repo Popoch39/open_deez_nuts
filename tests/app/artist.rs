@@ -137,8 +137,9 @@ fn search_results_show_artists_between_tracks_and_albums_as_cards() {
     let name_y = details_y - 1;
     let name_line = screen.lines().nth(usize::from(name_y)).unwrap_or_default();
     assert!(name_line.contains("Daft Punk"), "{screen}");
+    // Not selected: only the selected name is bold.
     assert!(
-        harness
+        !harness
             .cell(details_x, name_y)
             .modifier
             .contains(Modifier::BOLD)
@@ -161,7 +162,7 @@ fn opening_an_artist_shows_their_top_tracks_then_their_albums() {
     assert!(!screen.contains("Justice"), "{screen}");
     let header = position_of(&harness, "Daft Punk").1;
     let rows: Vec<u16> = [
-        "Top Tracks",
+        "top tracks",
         "Instant Crush",
         "Get Lucky (Radio Edit",
         "One More Time",
@@ -266,7 +267,7 @@ fn opening_one_of_the_artists_albums_shows_the_album_screen() {
 
     let screen = harness.screen();
     assert!(screen.contains("Discovery"), "{screen}");
-    assert!(!screen.contains("Top Tracks"), "{screen}");
+    assert!(!screen.contains("top tracks"), "{screen}");
     let rows: Vec<u16> = ["One More Time", "Aerodynamic", "Digital Love"]
         .iter()
         .map(|title| position_of(&harness, title).1)
@@ -282,7 +283,7 @@ fn escape_goes_back_one_level_at_a_time_then_closes_the_popup() {
 
     harness.press(KeyCode::Esc);
     let screen = harness.screen();
-    assert!(screen.contains("Top Tracks"), "{screen}");
+    assert!(screen.contains("top tracks"), "{screen}");
 
     harness.press(KeyCode::Esc);
     let screen = harness.screen();
@@ -307,7 +308,7 @@ fn reopening_the_popup_after_starting_an_artist_returns_to_the_artist() {
 
     let screen = harness.screen();
     assert!(screen.contains(SEARCH_TITLE), "{screen}");
-    assert!(screen.contains("Top Tracks"), "{screen}");
+    assert!(screen.contains("top tracks"), "{screen}");
     harness.press(KeyCode::Esc);
     assert!(harness.screen().contains("Justice"));
 }
