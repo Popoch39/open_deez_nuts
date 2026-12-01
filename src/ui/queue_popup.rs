@@ -5,12 +5,11 @@ use std::cell::Cell;
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use ratatui::layout::{Constraint, Flex, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::Color;
-use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::search_popup::{CARD_HEIGHT, CARD_MARGIN, Rows, track_card};
+use super::search_popup::{CARD_HEIGHT, Rows, notice, track_card};
 use super::{icons, theme};
 use crate::deezer::{Track, TrackId};
 
@@ -71,23 +70,11 @@ impl QueuePopup {
         accent: Color,
         playing: Option<TrackId>,
     ) {
-        let [popup] = Layout::horizontal([Constraint::Percentage(70)])
-            .flex(Flex::Center)
-            .areas(area);
-        let [popup] = Layout::vertical([Constraint::Percentage(80)])
-            .flex(Flex::Center)
-            .areas(popup);
-        let inner = theme::render_panel(frame, popup, accent);
-        frame.render_widget(
-            Span::styled(
-                format!(" {} Queue ", icons::QUEUE),
-                theme::title(theme::DEFAULT_ACCENT),
-            ),
-            popup,
-        );
+        let (_, inner) =
+            theme::render_popup(frame, area, format!(" {} Queue ", icons::QUEUE), accent);
 
         if upcoming.is_empty() {
-            let empty = Line::styled(format!("{CARD_MARGIN}Nothing is queued"), theme::dimmed());
+            let empty = notice(None, "Nothing is queued".to_owned(), theme::dimmed());
             frame.render_widget(empty, inner);
             return;
         }

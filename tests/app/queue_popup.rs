@@ -265,6 +265,24 @@ fn an_empty_queue_says_so() {
 }
 
 #[test]
+fn an_empty_queue_says_so_where_the_names_of_tracks_would_be() {
+    let mut queued = Harness::launch();
+    serve_track_and_mix(&queued);
+    play_first_result(&mut queued);
+    queued.press(QUEUE_KEY);
+    let screen = queued.screen();
+    let (_, name_column) = position_of(&screen, "Aerodynamic").expect(&screen);
+    let mut empty = Harness::launch();
+    empty.press(KeyCode::Esc);
+
+    empty.press(QUEUE_KEY);
+
+    let screen = empty.screen();
+    let (_, column) = position_of(&screen, "Nothing is queued").expect(&screen);
+    assert_eq!(column, name_column, "{screen}");
+}
+
+#[test]
 fn the_list_scrolls_to_show_tracks_further_ahead() {
     let mut harness = Harness::launch();
     serve_track(&harness);

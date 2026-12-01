@@ -2,8 +2,9 @@
 
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Margin, Rect};
+use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
 use ratatui::widgets::{Block, Clear};
 
 /// The dark tone tints are blended from: the player draws on the
@@ -122,6 +123,29 @@ pub fn render_panel(frame: &mut Frame, area: Rect, accent: Color) -> Rect {
     frame.render_widget(Clear, area);
     frame.render_widget(Block::new().style(Style::new().bg(panel(accent))), area);
     area.inner(Margin::new(1, 1))
+}
+
+/// A popup centred over `area`, painted as a panel with `title` on its top
+/// row: the whole popup, and what is left inside for its content.
+pub fn render_popup(frame: &mut Frame, area: Rect, title: String, accent: Color) -> (Rect, Rect) {
+    let [popup] = Layout::horizontal([Constraint::Percentage(70)])
+        .flex(Flex::Center)
+        .areas(area);
+    let [popup] = Layout::vertical([Constraint::Percentage(80)])
+        .flex(Flex::Center)
+        .areas(popup);
+    let inner = render_panel(frame, popup, accent);
+    frame.render_widget(Span::styled(title, self::title(accent)), popup);
+    (popup, inner)
+}
+
+/// The last row of `area`.
+pub fn bottom_row(area: Rect) -> Rect {
+    Rect {
+        y: area.bottom().saturating_sub(1),
+        height: area.height.min(1),
+        ..area
+    }
 }
 
 /// `from` moved towards `to` by `amount`, from 0 to 1; `from` itself when

@@ -26,6 +26,9 @@ const NARROW: (u16, u16) = (80, 30);
 const GREEN: [u8; 3] = [30, 200, 60];
 /// Long enough for any search pause to be over.
 const PAUSE: Duration = Duration::from_secs(1);
+/// How long the selection must stay on a result for its image to be asked
+/// for.
+const SELECTION_REST: Duration = Duration::from_millis(150);
 
 /// Where an Artist's picture is fetched from, as the public API's
 /// `picture_big` URLs name it.
@@ -139,6 +142,7 @@ fn open_discovery(harness: &mut Harness) {
     for _ in 0..5 {
         harness.press(KeyCode::Down);
     }
+    harness.advance(SELECTION_REST);
     harness.press(KeyCode::Enter);
 }
 
@@ -233,6 +237,7 @@ fn moving_the_selection_previews_the_newly_selected_result_only() {
     search_daft_punk(&mut harness);
 
     harness.press(KeyCode::Down);
+    harness.advance(SELECTION_REST);
 
     let screen = harness.screen();
     assert!(cells_of(&harness, BLUE) > DRAWN, "{screen}");
@@ -260,6 +265,7 @@ fn a_previous_selections_image_arriving_late_is_not_shown() {
         .hold(Upstream::Images, "GET", &cover_target(ONE_MORE_TIME_COVER));
     search_daft_punk(&mut harness);
     harness.press(KeyCode::Down);
+    harness.advance(SELECTION_REST);
 
     harness
         .deezer()
@@ -393,6 +399,61 @@ fn a_narrow_opened_artist_lists_from_the_top_without_an_image() {
     assert_eq!(cells_of(&harness, BLUE), 0, "{screen}");
     assert!(!shows_placeholder(&harness), "{screen}");
     assert!(image_targets(&harness).is_empty());
+}
+
+#[test]
+fn a_narrow_opened_artist_or_album_names_itself_on_the_title_row() {
+    let mut harness = launch(NARROW);
+    serve_search(&harness, DISCOVERY_COVER, DAFT_PUNK_PICTURE);
+
+    open_daft_punk(&mut harness);
+
+    let screen = harness.screen();
+    let title_row = screen
+        .lines()
+        .nth(popup_top(&harness).into())
+        .unwrap_or_default();
+    assert!(title_row.contains("Daft Punk"), "{screen}");
+
+    harness.press(KeyCode::Esc);
+    for _ in 0..4 {
+        harness.press(KeyCode::Down);
+    }
+    harness.press(KeyCode::Enter);
+
+    let screen = harness.screen();
+    let title_row = screen
+        .lines()
+        .nth(popup_top(&harness).into())
+        .unwrap_or_default();
+    assert!(title_row.contains("Discovery"), "{screen}");
+}
+
+#[test]
+fn scrolling_quickly_fetches_only_the_image_the_selection_rests_on() {
+    let mut harness = launch(WIDE);
+    serve_search(&harness, DISCOVERY_COVER, DAFT_PUNK_PICTURE);
+    serve_image(&harness, &cover_target(DISCOVERY_COVER), RED);
+    search_daft_punk(&mut harness);
+
+    // Past the Artists and onto Discovery, without a pause.
+    for _ in 0..5 {
+        harness.press(KeyCode::Down);
+    }
+
+    assert_eq!(image_targets(&harness), [cover_target(ONE_MORE_TIME_COVER)]);
+    assert!(shows_placeholder(&harness), "{}", harness.screen());
+
+    harness.advance(SELECTION_REST);
+
+    assert_eq!(
+        image_targets(&harness),
+        [
+            cover_target(ONE_MORE_TIME_COVER),
+            cover_target(DISCOVERY_COVER)
+        ]
+    );
+    assert!(cells_of(&harness, RED) > DRAWN, "{}", harness.screen());
 }
 
 #[test]

@@ -45,25 +45,17 @@ const FIXED_HEIGHT: u16 = 9;
 const PROGRESS_WIDTH: u16 = 72;
 
 /// `next`: the Track that plays after the current one, if one is known.
-/// `offline`: Deezer could not be reached the last time it was asked.
 pub fn render(
     frame: &mut Frame,
     area: Rect,
     now_playing: Option<&NowPlaying<'_>>,
     next: Option<&Track>,
-    volume: Volume,
-    volume_problem: Option<&str>,
-    offline: bool,
 ) {
     let accent = cover::accent(now_playing.and_then(|now_playing| now_playing.cover));
-    // The first and last rows carry what used to sit on the frame.
+    // With no frame to hold them, the title and the volume take the first
+    // and last rows, which the content keeps clear of.
     let inner = area.inner(Margin::new(1, 1));
     let [title_row] = Layout::vertical([Constraint::Length(1)]).areas(area);
-    let bottom_row = Rect {
-        y: area.bottom().saturating_sub(1),
-        height: 1,
-        ..title_row
-    };
     frame.render_widget(
         Span::styled(
             format!(" {} Now Playing ", icons::MUSIC),
@@ -71,17 +63,6 @@ pub fn render(
         ),
         title_row,
     );
-    if offline {
-        frame.render_widget(
-            Line::styled(
-                format!(" {} Offline ", icons::OFFLINE),
-                theme::title(theme::RED),
-            )
-            .right_aligned(),
-            title_row,
-        );
-    }
-    frame.render_widget(volume_line(volume, volume_problem), bottom_row);
 
     let content = inner.inner(Margin::new(MARGIN, 0));
     // The Visualizer band gets only what the Cover leaves, so that it is the
@@ -177,6 +158,31 @@ pub fn render(
         now_playing.heard_audio.as_ref(),
         accent,
     );
+}
+
+/// The Offline indicator on the top row and the volume on the bottom row,
+/// apart from the rest of the screen so that they can be drawn over a
+/// popup's dimming. `offline`: Deezer could not be reached the last time
+/// it was asked.
+pub fn render_indicators(
+    frame: &mut Frame,
+    area: Rect,
+    volume: Volume,
+    volume_problem: Option<&str>,
+    offline: bool,
+) {
+    let [title_row] = Layout::vertical([Constraint::Length(1)]).areas(area);
+    if offline {
+        frame.render_widget(
+            Line::styled(
+                format!(" {} Offline ", icons::OFFLINE),
+                theme::title(theme::RED),
+            )
+            .right_aligned(),
+            title_row,
+        );
+    }
+    frame.render_widget(volume_line(volume, volume_problem), theme::bottom_row(area));
 }
 
 /// `text` on the bottom row, for a notice about something the player
