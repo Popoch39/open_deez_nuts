@@ -41,6 +41,21 @@ The ARL is stored in `$XDG_DATA_HOME/odn/arl` (by default
 configuration. To sign in without storing it, set `ODN_ARL` instead.
 `odn logout` deletes the stored ARL.
 
+## Searching
+
+Results update as you type, once typing pauses. To stay well clear of what
+Deezer tolerates (a third-party client was reported blocked after a few
+hundred searches a day), `odn` sends at most 10 catalogue requests every
+10 seconds and at most 300 searches in any 24 hours. A search is one query
+sent, whatever it finds; opening an Artist or an Album does not count. Once
+the 300 are used, the search popup says when the next search becomes
+available and sends nothing until then.
+
+So that the count carries over between launches, the times of the searches
+sent in the last 24 hours, and nothing else (no query, nothing about your
+account), are kept in `$XDG_DATA_HOME/odn/searches` (by default
+`~/.local/share/odn/searches`), readable only by you.
+
 ## Development
 
 ```sh

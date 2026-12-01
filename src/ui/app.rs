@@ -34,6 +34,7 @@ use crate::deezer::{
 };
 use crate::player::{PlayError, Player, Volume};
 use crate::queue::Queue;
+use crate::search_cap::{SearchCap, SearchTimesStore};
 use crate::volume_store::VolumeStore;
 
 /// Everything the application talks to outside itself. The binary wires the
@@ -49,6 +50,7 @@ pub struct Services {
     /// An ARL supplied for this launch only; used instead of the stored one.
     pub environment_arl: Option<Arl>,
     pub volume_store: VolumeStore,
+    pub search_times_store: SearchTimesStore,
     /// Where the configuration file is, to point the Listener at it.
     pub config_path: PathBuf,
     /// How the terminal draws images: detected before the interface takes
@@ -206,6 +208,7 @@ pub struct App {
     in_flight_requests: usize,
     /// Why the volume could not be read or saved, for the Listener.
     volume_problem: Option<String>,
+    search_cap: SearchCap,
     quit: bool,
 }
 
@@ -237,11 +240,24 @@ impl App {
                 ));
             }
         }
+        let mut search = SearchPopup::new();
+        let search_cap = match services.search_times_store.load() {
+            Ok(sent) => SearchCap::new(sent),
+            // Searching stays possible; the Listener is told the count may
+            // be off.
+            Err(error) => {
+                search.set_cap_problem(Some(format!(
+                    "could not read {}: {error}",
+                    services.search_times_store.path().display()
+                )));
+                SearchCap::new(Vec::new())
+            }
+        };
         let (completion_sender, completions) = channel();
         Self {
             services,
             account: Account::signed_out(sign_in),
-            search: SearchPopup::new(),
+            search,
             queue_popup: QueuePopup::new(),
             current: None,
             queue: QueueState::new(),
@@ -258,6 +274,7 @@ impl App {
             completions,
             in_flight_requests: 0,
             volume_problem,
+            search_cap,
             quit: false,
         }
     }
@@ -583,13 +600,35 @@ impl App {
             self.search.search_offline(retry_at);
             return;
         }
+        let wall_time = self.services.clock.system_time();
+        if let Err(wait) = self.search_cap.check(wall_time) {
+            self.search.search_capped(now + wait);
+            return;
+        }
         match self.services.deezer.search_tracks(query) {
             Ok(request) => {
+                self.search_cap.record(wall_time);
+                self.save_search_times();
                 let search = self.search.search_sent();
                 self.spawn(async move { Completion::Search(search, request.await) });
             }
             Err(limited) => self.search.search_postponed(now + limited.retry_after),
         }
+    }
+
+    fn save_search_times(&mut self) {
+        let problem = self
+            .services
+            .search_times_store
+            .save(self.search_cap.sent())
+            .err()
+            .map(|error| {
+                format!(
+                    "could not save {}: {error}",
+                    self.services.search_times_store.path().display()
+                )
+            });
+        self.search.set_cap_problem(problem);
     }
 
     /// Sends what the search popup waits on besides the Tracks of a search.
@@ -1328,7 +1367,7 @@ impl App {
         }
         let key_hints = if self.search.is_open() {
             self.search
-                .render(frame, main, cover::accent(self.cover.as_ref()));
+                .render(frame, main, cover::accent(self.cover.as_ref()), now);
             self.search.key_hints()
         } else if self.queue_popup.is_open() {
             let upcoming: Vec<_> = self

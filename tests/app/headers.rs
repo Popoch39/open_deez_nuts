@@ -317,5 +317,9 @@ fn header_images_are_held_in_memory_only() {
     harness.press(KeyCode::Enter);
     assert!(cells_of(&harness, RED) > DRAWN);
 
-    assert_eq!(harness.files_on_disk(), vec![harness.arl_path()]);
+    // Besides the ARL, only the times of the searches sent.
+    assert_eq!(
+        harness.files_on_disk(),
+        vec![harness.arl_path(), harness.searches_path()]
+    );
 }

@@ -10,5 +10,6 @@ pub mod data_home;
 pub mod deezer;
 pub mod player;
 pub mod queue;
+pub mod search_cap;
 pub mod ui;
 pub mod volume_store;

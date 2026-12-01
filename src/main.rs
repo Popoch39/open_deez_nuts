@@ -8,6 +8,7 @@ use odn::clock::SystemClock;
 use odn::config::ConfigFile;
 use odn::deezer::{Arl, Deezer, Endpoints, KeyFingerprint, StreamKeys, WebPlayer};
 use odn::player::{Player, SoundCard};
+use odn::search_cap::SearchTimesStore;
 use odn::ui::{App, Services};
 use odn::volume_store::VolumeStore;
 use ratatui::DefaultTerminal;
@@ -78,6 +79,7 @@ fn play() -> io::Result<()> {
             .ok()
             .and_then(|text| Arl::new(&text)),
         volume_store: VolumeStore::default_location()?,
+        search_times_store: SearchTimesStore::default_location()?,
         config_path: config_file.path().to_owned(),
         picker,
     });

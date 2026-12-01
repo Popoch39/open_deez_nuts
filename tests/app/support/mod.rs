@@ -17,6 +17,7 @@ use odn::arl_store::ArlStore;
 use odn::config::ConfigFile;
 use odn::deezer::{Arl, Deezer, KeyFingerprint, KeySource, StreamKeys, Timeouts, WebPlayer};
 use odn::player::Player;
+use odn::search_cap::SearchTimesStore;
 use odn::ui::{App, Services};
 use odn::volume_store::VolumeStore;
 use ratatui::Terminal;
@@ -67,6 +68,8 @@ pub struct Launch {
     config_dir: TempDir,
     config: Option<&'static str>,
     timeouts: Timeouts,
+    /// How far the clock already is past its start.
+    later: Duration,
 }
 
 impl Launch {
@@ -85,7 +88,14 @@ impl Launch {
             config_dir: TempDir::new(),
             config: None,
             timeouts: Timeouts::default(),
+            later: Duration::ZERO,
         }
+    }
+
+    /// Starts `by` after the clock's usual start, as a relaunch does after
+    /// an earlier launch has run for that long.
+    pub fn later(self, by: Duration) -> Self {
+        Self { later: by, ..self }
     }
 
     /// The HTTP client gives up on Deezer after these.
@@ -162,6 +172,7 @@ impl Launch {
 
     pub fn start(self) -> Harness {
         let clock = Arc::new(ManualClock::new());
+        clock.advance(self.later);
         let audio = MemorySink::new();
         let deezer = FixtureServer::start();
         if let Some(fixture) = self.account {
@@ -219,6 +230,7 @@ impl Launch {
                 .environment_arl
                 .map(|arl| Arl::new(arl).expect("a well-formed test ARL")),
             volume_store: VolumeStore::in_data_home(self.data_dir.path()),
+            search_times_store: SearchTimesStore::in_data_home(self.data_dir.path()),
             config_path: config_file.path().to_owned(),
             // Real image protocols cannot be read back from an in-memory
             // terminal; the mosaic can, cell by cell.
@@ -355,7 +367,16 @@ impl Harness {
             .to_owned()
     }
 
-    /// Every file in this launch's data and configuration directories.
+    /// Where the times of the searches sent are kept in this launch's data
+    /// directory.
+    pub fn searches_path(&self) -> PathBuf {
+        SearchTimesStore::in_data_home(self.data_dir.path())
+            .path()
+            .to_owned()
+    }
+
+    /// Every file in this launch's data and configuration directories, in
+    /// path order.
     pub fn files_on_disk(&self) -> Vec<PathBuf> {
         let mut files = Vec::new();
         let mut directories = vec![
@@ -372,6 +393,7 @@ impl Harness {
                 }
             }
         }
+        files.sort();
         files
     }
 

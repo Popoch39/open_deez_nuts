@@ -281,7 +281,11 @@ fn nothing_is_written_to_disk_while_playing() {
 
     harness.advance(Duration::from_secs(TRACK_SECONDS as u64 + 1));
 
-    assert_eq!(harness.files_on_disk(), vec![harness.arl_path()]);
+    // Besides the ARL, only the times of the searches sent.
+    assert_eq!(
+        harness.files_on_disk(),
+        vec![harness.arl_path(), harness.searches_path()]
+    );
 }
 
 #[test]

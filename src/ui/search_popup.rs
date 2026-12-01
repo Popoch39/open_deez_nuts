@@ -14,6 +14,7 @@ use super::cover::{self, Cover};
 use super::footer::{self, KeyHint};
 use super::{icons, theme};
 use crate::deezer::{self, Album, AlbumId, Artist, ArtistId, CoverId, Track, TrackId};
+use crate::search_cap::DAILY_SEARCHES;
 
 /// How long typing must pause before the query is sent, so that a word
 /// typed quickly costs one request instead of one per letter.
@@ -42,6 +43,8 @@ pub struct SearchPopup {
     /// What was opened from the results, shown in their place, the last
     /// one on top: an Artist or an Album, or an Album of an Artist.
     views: Vec<View>,
+    /// Why the count of today's searches could not be read or saved.
+    cap_problem: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -86,6 +89,10 @@ enum Results {
     Failed(String),
     /// Deezer could not be reached; the query waits for the network.
     Offline,
+    /// The day's searches are used up; the query waits until `until`.
+    DailyLimitReached {
+        until: Instant,
+    },
 }
 
 /// Something asked of Deezer for the popup. The Artists and Albums matching
@@ -257,6 +264,7 @@ impl SearchPopup {
             results: Results::Idle,
             selected: 0,
             views: Vec::new(),
+            cap_problem: None,
         }
     }
 
@@ -433,6 +441,17 @@ impl SearchPopup {
     pub fn search_offline(&mut self, retry_at: Instant) {
         self.send_at = Some(retry_at);
         self.results = Results::Offline;
+    }
+
+    /// The day's searches are used up: the pending query is sent at `until`
+    /// instead, and the results say why they are not coming.
+    pub fn search_capped(&mut self, until: Instant) {
+        self.send_at = Some(until);
+        self.results = Results::DailyLimitReached { until };
+    }
+
+    pub fn set_cap_problem(&mut self, problem: Option<String>) {
+        self.cap_problem = problem;
     }
 
     /// Whether `search` is the last one sent, whose response may be shown.
@@ -656,7 +675,7 @@ impl SearchPopup {
     }
 
     /// `accent` marks the selected result.
-    pub fn render(&self, frame: &mut Frame, area: Rect, accent: Color) {
+    pub fn render(&self, frame: &mut Frame, area: Rect, accent: Color, now: Instant) {
         let [popup] = Layout::horizontal([Constraint::Percentage(70)])
             .flex(Flex::Center)
             .areas(area);
@@ -672,6 +691,12 @@ impl SearchPopup {
                 format!(" {} Search ", icons::SEARCH),
                 theme::title(theme::DEFAULT_ACCENT),
             ));
+        let block = match &self.cap_problem {
+            Some(problem) => {
+                block.title_bottom(Span::styled(format!(" {problem} "), theme::dimmed()))
+            }
+            None => block,
+        };
         let inner = block.inner(popup);
         frame.render_widget(block, popup);
         match self.views.last() {
@@ -687,7 +712,7 @@ impl SearchPopup {
         ])
         .areas(inner);
         self.render_field(frame, field);
-        self.render_results(frame, results, accent);
+        self.render_results(frame, results, accent, now);
     }
 
     fn render_field(&self, frame: &mut Frame, area: Rect) {
@@ -706,7 +731,7 @@ impl SearchPopup {
         frame.set_cursor_position(Position::new(cursor_x.min(area.right()), area.y));
     }
 
-    fn render_results(&self, frame: &mut Frame, area: Rect, accent: Color) {
+    fn render_results(&self, frame: &mut Frame, area: Rect, accent: Color, now: Instant) {
         let lines = match &self.results {
             Results::Idle => Vec::new(),
             Results::Loading => SKELETON_WIDTHS
@@ -732,6 +757,25 @@ impl SearchPopup {
                 ),
                 Line::styled(
                     format!("{CARD_MARGIN}Results will appear once Deezer is reachable again"),
+                    theme::dimmed(),
+                ),
+            ],
+            Results::DailyLimitReached { until } => vec![
+                Line::styled(
+                    format!("{CARD_MARGIN}Daily search limit reached"),
+                    theme::title(theme::RED),
+                ),
+                Line::styled(
+                    format!(
+                        "{CARD_MARGIN}Next search available in {}",
+                        format_wait(until.saturating_duration_since(now))
+                    ),
+                    theme::dimmed(),
+                ),
+                Line::styled(
+                    format!(
+                        "{CARD_MARGIN}At most {DAILY_SEARCHES} searches a day, so that Deezer does not block odn"
+                    ),
                     theme::dimmed(),
                 ),
             ],
@@ -1110,6 +1154,15 @@ fn skeleton_card(name_width: usize, details_width: usize) -> [Line<'static>; 2] 
             Span::styled("▒".repeat(width), theme::border()),
         ])
     })
+}
+
+/// Whole minutes, rounded up so that the wait is never shorter than said.
+fn format_wait(wait: Duration) -> String {
+    let minutes = wait.as_secs().div_ceil(60).max(1);
+    match minutes / 60 {
+        0 => format!("{minutes} min"),
+        hours => format!("{hours} h {:02} min", minutes % 60),
+    }
 }
 
 fn format_duration(duration: Duration) -> String {

@@ -237,7 +237,11 @@ fn the_next_track_is_loaded_before_the_current_one_ends_and_starts_without_a_wai
         &harness.audio().samples(),
         &aerodynamic
     ));
-    assert_eq!(harness.files_on_disk(), vec![harness.arl_path()]);
+    // Besides the ARL, only the times of the searches sent.
+    assert_eq!(
+        harness.files_on_disk(),
+        vec![harness.arl_path(), harness.searches_path()]
+    );
 }
 
 #[test]

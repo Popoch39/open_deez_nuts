@@ -245,5 +245,9 @@ fn covers_are_held_in_memory_only() {
     harness.advance(Duration::from_secs(TRACK_SECONDS as u64 + 1));
     assert!(cells_of(&harness, BLUE) > DRAWN);
 
-    assert_eq!(harness.files_on_disk(), vec![harness.arl_path()]);
+    // Besides the ARL, only the times of the searches sent.
+    assert_eq!(
+        harness.files_on_disk(),
+        vec![harness.arl_path(), harness.searches_path()]
+    );
 }
