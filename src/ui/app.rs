@@ -9,7 +9,9 @@ use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph, Wrap};
+use ratatui_image::picker::Picker;
 
+use super::cover::Cover;
 use super::playback_screen::{self, NowPlaying};
 use super::queue_popup::QueuePopup;
 use super::search_popup::{KeyOutcome, SearchId, SearchPopup};
@@ -18,8 +20,8 @@ use super::{footer, theme};
 use crate::arl_store::ArlStore;
 use crate::clock::Clock;
 use crate::deezer::{
-    self, Arl, ConfiguredKey, Deezer, KeyError, Listen, ListenContext, LoadError, LoadedTrack,
-    Quality, Session, SignInError, Track,
+    self, Arl, ConfiguredKey, CoverId, Deezer, KeyError, Listen, ListenContext, LoadError,
+    LoadedTrack, Quality, Session, SignInError, Track,
 };
 use crate::player::{PlayError, Player, Volume};
 use crate::queue::Queue;
@@ -40,6 +42,9 @@ pub struct Services {
     pub volume_store: VolumeStore,
     /// Where the configuration file is, to point the Listener at it.
     pub config_path: PathBuf,
+    /// How the terminal draws images: detected before the interface takes
+    /// over the terminal.
+    pub picker: Picker,
 }
 
 /// Work finished in the background, waiting to be applied to the
@@ -50,6 +55,8 @@ enum Completion {
     Renewal(Result<Session, SignInError>),
     TrackLoaded(LoadId, Result<LoadedTrack, LoadError>),
     ListenReported,
+    /// `None` when the Cover could not be fetched or decoded.
+    Cover(CoverId, Option<image::DynamicImage>),
     Mix {
         queue: QueueId,
         seed: Track,
@@ -211,6 +218,8 @@ pub struct App {
     /// Where the Listener started the Queue from, for its Listens.
     queue_context: Option<ListenContext>,
     prefetch: Option<Prefetch>,
+    /// The Cover of the current Track, the only one held.
+    cover: Option<Cover>,
     mix_retry: Option<MixRetry>,
     notice: Option<Notice>,
     /// Tracks that failed to play this session, dimmed wherever they are
@@ -275,6 +284,7 @@ impl App {
             queue_id: QueueId(0),
             queue_context: None,
             prefetch: None,
+            cover: None,
             mix_retry: None,
             notice: None,
             unplayable: HashSet::new(),
@@ -516,6 +526,7 @@ impl App {
                 Completion::Renewal(verdict) => self.renewal_finished(verdict),
                 Completion::TrackLoaded(load, loaded) => self.track_loaded(load, loaded),
                 Completion::ListenReported => self.listens_in_flight -= 1,
+                Completion::Cover(id, image) => self.cover_arrived(&id, image),
                 Completion::Mix {
                     queue,
                     seed,
@@ -532,6 +543,7 @@ impl App {
         self.start_due_mix(now);
         self.start_due_prefetch(now);
         self.start_due_listens(now);
+        self.follow_cover();
         if let Some(query) = self.search.due_search(now) {
             if let Some(retry_at) = self.offline_until(now) {
                 self.search.search_offline(retry_at);
@@ -544,6 +556,39 @@ impl App {
                     Err(limited) => self.search.search_postponed(now + limited.retry_after),
                 }
             }
+        }
+    }
+
+    /// Fetches the Cover of the current Track unless it is the one held, and
+    /// lets go of the one held once the current Track no longer names it.
+    fn follow_cover(&mut self) {
+        let wanted = self
+            .current
+            .as_ref()
+            .and_then(|current| current.track.cover.clone());
+        if self.cover.as_ref().map(Cover::id) == wanted.as_ref() {
+            return;
+        }
+        self.cover = None;
+        let Some(id) = wanted else {
+            return;
+        };
+        let request = self.services.deezer.cover(&id);
+        self.cover = Some(Cover::loading(id.clone()));
+        self.spawn(async move {
+            // Why a Cover is missing is of no use to the Listener: the
+            // placeholder stands in for it and playback goes on regardless.
+            let image = request
+                .await
+                .ok()
+                .and_then(|bytes| image::load_from_memory(&bytes).ok());
+            Completion::Cover(id, image)
+        });
+    }
+
+    fn cover_arrived(&mut self, id: &CoverId, image: Option<image::DynamicImage>) {
+        if let Some(cover) = self.cover.as_mut().filter(|cover| cover.id() == id) {
+            cover.arrived(image, &self.services.picker);
         }
     }
 
@@ -1225,6 +1270,7 @@ impl App {
                 track: &current.track,
                 state,
                 heard_audio,
+                cover: self.cover.as_ref(),
             })
         });
         let next = self.queue.as_ref().and_then(Queue::next);

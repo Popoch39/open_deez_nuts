@@ -5,6 +5,7 @@
 mod support;
 
 mod arl_expiry;
+mod cover;
 mod harness;
 mod listens;
 mod mix;

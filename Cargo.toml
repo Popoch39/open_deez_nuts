@@ -15,8 +15,12 @@ path = "src/main.rs"
 blowfish = "0.10"
 cbc = "0.2"
 cpal = "0.18"
+# Decodes Covers for ratatui-image, whose API takes the image crate's images.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 md-5 = "0.11"
 ratatui = "0.30"
+# chafa is left out: the mosaic fallback is the plain half-block renderer.
+ratatui-image = { version = "12.0.0-rc.3", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query"] }
 rustfft = "6"
 serde = { version = "1", features = ["derive"] }

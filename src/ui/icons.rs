@@ -13,3 +13,4 @@ pub const LOADING: &str = "\u{f254}";
 pub const WARNING: &str = "\u{f071}";
 pub const OFFLINE: &str = "\u{f05aa}";
 pub const VOLUME: &str = "\u{f028}";
+pub const COVER: &str = "\u{f0025}";

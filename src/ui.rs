@@ -2,6 +2,7 @@
 //! other way round.
 
 mod app;
+mod cover;
 mod footer;
 mod icons;
 mod playback_screen;

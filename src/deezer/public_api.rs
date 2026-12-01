@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use super::{Error, Track};
+use super::{CoverId, Error, Track};
 
 pub struct PublicApi {
     http: reqwest::Client,
@@ -87,6 +87,7 @@ struct ArtistRecord {
 #[derive(Deserialize)]
 struct AlbumRecord {
     title: String,
+    md5_image: Option<String>,
 }
 
 impl TrackRecord {
@@ -98,6 +99,7 @@ impl TrackRecord {
             album: self.album.title,
             duration: Duration::from_secs(self.duration),
             playable: self.readable.unwrap_or(true),
+            cover: self.album.md5_image.as_deref().and_then(CoverId::new),
         }
     }
 }
