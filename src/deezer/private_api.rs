@@ -11,7 +11,8 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Arl, CoverId, Error, Listen, ListenContext, LoadError, ReportError, Session, SignInError, Track,
+    Arl, CoverId, Error, Listen, ListenContext, LoadError, MixPayload, ReportError, Session,
+    SignInError, Track,
 };
 
 pub struct PrivateApi {
@@ -263,7 +264,7 @@ struct ListenParams {
     lt: u64,
     ctxt: ListenContextRecord,
     /// Recommendation data that comes with Mix Tracks; empty otherwise.
-    payload: BTreeMap<String, String>,
+    payload: serde_json::Map<String, serde_json::Value>,
     ls: [u8; 0],
     /// When the Track started playing, as Unix seconds.
     ts_listen: u64,
@@ -328,7 +329,10 @@ impl ListenParams {
                 t: "search_page",
                 id: query.clone(),
             },
-            payload: BTreeMap::new(),
+            payload: listen
+                .mix_payload
+                .as_ref()
+                .map_or_else(serde_json::Map::new, |payload| payload.0.clone()),
             ls: [],
             ts_listen: listen
                 .started
@@ -399,6 +403,9 @@ struct TrackData {
     /// Seconds, as a string.
     #[serde(rename = "DURATION")]
     duration: Option<String>,
+    /// Only Mix Tracks have one.
+    #[serde(rename = "__PAYLOAD__")]
+    payload: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl TrackData {
@@ -418,6 +425,7 @@ impl TrackData {
             duration: Duration::from_secs(duration.parse().map_err(|_| changed())?),
             playable: true,
             cover: self.cover.as_deref().and_then(CoverId::new),
+            mix_payload: self.payload.map(MixPayload),
         })
     }
 }

@@ -66,7 +66,15 @@ pub struct Track {
     pub playable: bool,
     /// The Cover of its Album, when Deezer names one.
     pub cover: Option<CoverId>,
+    /// What Deezer sent with it when it came in a Mix.
+    pub mix_payload: Option<MixPayload>,
 }
+
+/// The recommendation data Deezer sends with each Track of a Mix. Opaque to
+/// the player: it goes back with the Track's Listen as it came, as the web
+/// player's does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MixPayload(serde_json::Map<String, serde_json::Value>);
 
 /// How Deezer names a Cover on its image CDN, the same for every size. An
 /// Artist's picture is named the same way and drawn as a Cover is.
@@ -275,6 +283,8 @@ pub struct Listen {
     pub seeks: u32,
     /// The Track that took over, when another one did.
     pub next_track_id: Option<u64>,
+    /// What came with the Track, when it came in a Mix.
+    pub mix_payload: Option<MixPayload>,
 }
 
 /// Where the Listener started the Track from.

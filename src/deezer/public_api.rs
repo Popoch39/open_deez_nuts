@@ -205,6 +205,7 @@ impl TrackRecord {
             duration: Duration::from_secs(self.duration),
             playable: self.readable.unwrap_or(true),
             cover: self.album.md5_image.as_deref().and_then(CoverId::new),
+            mix_payload: None,
         }
     }
 }

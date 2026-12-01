@@ -1317,6 +1317,7 @@ impl App {
         };
         self.pending_listens.push_back(Listen {
             track_id: track.id,
+            mix_payload: track.mix_payload.clone(),
             quality: *quality,
             context: context.clone(),
             started: *since,

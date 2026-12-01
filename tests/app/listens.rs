@@ -3,7 +3,7 @@ use std::time::Duration;
 use ratatui::crossterm::event::KeyCode;
 use serde_json::Value;
 
-use crate::mix::{AERODYNAMIC, serve_track_and_mix};
+use crate::mix::{AERODYNAMIC, RECORDED_MIX, serve_track_and_mix};
 use crate::playing::{
     PAUSE, TRACK_ID, TRACK_SECONDS, play_first_result, recorded_media_urls, serve_media,
     serve_track,
@@ -421,4 +421,37 @@ fn a_listen_refused_for_a_stale_session_is_reported_again_once_the_session_is_re
     assert_eq!(listens[1]["media"]["id"], TRACK_ID.to_string());
     assert_eq!(listens[1]["lt"], TRACK_SECONDS);
     assert_eq!(listens[1]["ts_listen"], listens[0]["ts_listen"]);
+}
+
+#[test]
+fn a_mix_track_is_reported_with_the_recommendation_data_deezer_sent_with_it() {
+    let mut harness = Harness::launch();
+    serve_track_and_mix(&harness);
+    accept_listens(&harness);
+    play_first_result(&mut harness);
+    harness.press(KeyCode::Char('n'));
+    harness.advance(Duration::from_secs(2));
+
+    harness.press(KeyCode::Char('q'));
+    harness.advance(Duration::from_secs(10));
+
+    let mix: Value = serde_json::from_slice(&read_fixture(RECORDED_MIX)).expect("a JSON fixture");
+    let recorded_payload = mix["results"]["data"]
+        .as_array()
+        .expect("a list of Tracks")
+        .iter()
+        .find(|track| track["SNG_ID"] == AERODYNAMIC.to_string())
+        .expect("Aerodynamic is in the recorded Mix")["__PAYLOAD__"]
+        .clone();
+    let listens = listens(&harness);
+    assert_eq!(listens.len(), 2, "{listens:?}");
+    // Sent together, so they may reach Deezer in either order.
+    let listen_of = |track_id: u64| {
+        listens
+            .iter()
+            .find(|listen| listen["media"]["id"] == track_id.to_string())
+            .expect("a Listen of the Track")
+    };
+    assert_eq!(listen_of(TRACK_ID)["payload"], serde_json::json!({}));
+    assert_eq!(listen_of(AERODYNAMIC)["payload"], recorded_payload);
 }
