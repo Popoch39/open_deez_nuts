@@ -8,6 +8,7 @@ pub mod clock;
 pub mod config;
 pub mod data_home;
 pub mod deezer;
+pub mod media;
 pub mod player;
 pub mod queue;
 pub mod search_cap;

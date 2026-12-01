@@ -29,8 +29,9 @@ use super::{footer, theme};
 use crate::arl_store::ArlStore;
 use crate::clock::Clock;
 use crate::deezer::{
-    self, Arl, ConfiguredKey, CoverId, Deezer, KeyError, Listen, ListenContext, LoadError,
-    LoadedTrack, Quality, RateLimited, ReportError, Session, SignInError, Track, TrackId,
+    self, Arl, ConfiguredKey, CoverId, Deezer, DownloadStop, KeyError, Listen, ListenContext,
+    LoadError, LoadedTrack, MediaDownload, Quality, RateLimited, ReportError, Session, SignInError,
+    Track, TrackId,
 };
 use crate::player::{PlayError, Player, Volume};
 use crate::queue::Queue;
@@ -66,6 +67,8 @@ enum Completion {
     SignIn(Result<Session, SignInError>),
     Renewal(Result<Session, SignInError>),
     TrackLoaded(LoadId, Result<LoadedTrack, LoadError>),
+    /// The download of the rest of a Track's media stopped.
+    DownloadStopped(LoadId, DownloadStop),
     /// Carries the Listen back when Deezer did not count it for a stale
     /// session.
     ListenReported(Option<Listen>),
@@ -94,6 +97,17 @@ struct Current {
     /// one; `None` once it has been. Asked once per Track, so that a Mix
     /// that brings nothing new is not asked for again and again.
     mix_due: Option<Instant>,
+    /// The rest of its media, once it started arriving.
+    download: Option<Download>,
+}
+
+/// The download of the rest of a Track's media, which carries on in the
+/// background while the Track plays.
+struct Download {
+    load: LoadId,
+    /// What is left to download and when to resume, once the network was
+    /// lost.
+    resume: Option<(Box<MediaDownload>, Instant)>,
 }
 
 /// A Track played before the current one, with where it was played from
@@ -114,6 +128,7 @@ struct Listening {
 struct Prefetch {
     track: Track,
     media: Prefetched,
+    download: Option<Download>,
 }
 
 enum Prefetched {
@@ -413,6 +428,7 @@ impl App {
                     listening,
                     status,
                     mix_due: Some(now),
+                    download: prefetch.download,
                 });
             }
             _ => self.start(track, context, now),
@@ -536,6 +552,7 @@ impl App {
                 send_at: Some(now),
             },
             mix_due: Some(now),
+            download: None,
         });
     }
 
@@ -568,6 +585,7 @@ impl App {
                 Completion::SignIn(verdict) => self.sign_in_finished(verdict),
                 Completion::Renewal(verdict) => self.renewal_finished(verdict),
                 Completion::TrackLoaded(load, loaded) => self.track_loaded(load, loaded),
+                Completion::DownloadStopped(load, stop) => self.download_stopped(load, stop),
                 Completion::ListenReported(refused) => self.listen_reported(refused),
                 Completion::Cover(id, image) => self.cover_arrived(&id, image),
                 Completion::Mix {
@@ -581,6 +599,7 @@ impl App {
         self.start_due_sign_in(now);
         self.start_due_renewal(now);
         self.start_due_load(now);
+        self.start_due_downloads(now);
         self.follow_playback(now);
         self.start_due_mix_retry(now);
         self.start_due_mix(now);
@@ -836,7 +855,7 @@ impl App {
         }
     }
 
-    fn track_loaded(&mut self, load: LoadId, loaded: Result<LoadedTrack, LoadError>) {
+    fn track_loaded(&mut self, load: LoadId, mut loaded: Result<LoadedTrack, LoadError>) {
         let now = self.services.clock.now();
         if matches!(loaded, Err(LoadError::SessionExpired)) {
             // Sent again once there is a session Deezer accepts.
@@ -857,6 +876,10 @@ impl App {
                 }
             } else {
                 self.connection = Connection::Online;
+                let download = self.carry_on_download(load, &mut loaded);
+                if let Some(prefetch) = &mut self.prefetch {
+                    prefetch.download = download;
+                }
                 Prefetched::Loaded(loaded)
             };
             if let Some(prefetch) = &mut self.prefetch {
@@ -881,11 +904,13 @@ impl App {
             return;
         }
         self.connection = Connection::Online;
+        let download = self.carry_on_download(load, &mut loaded);
         match self.play(loaded, now) {
             Ok((status, listening)) => {
                 if let Some(current) = &mut self.current {
                     current.status = status;
                     current.listening = listening;
+                    current.download = download;
                 }
             }
             Err(reason) => {
@@ -894,6 +919,62 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Downloads the rest of the media `loaded` holds, if any is left, in
+    /// the background.
+    fn carry_on_download(
+        &mut self,
+        load: LoadId,
+        loaded: &mut Result<LoadedTrack, LoadError>,
+    ) -> Option<Download> {
+        let rest = loaded.as_mut().ok()?.rest.take()?;
+        self.spawn(async move { Completion::DownloadStopped(load, rest.finish().await) });
+        Some(Download { load, resume: None })
+    }
+
+    fn download_stopped(&mut self, load: LoadId, stop: DownloadStop) {
+        let DownloadStop::NetworkLost(rest) = stop else {
+            return;
+        };
+        let resume_at = self.network_lost(self.services.clock.now());
+        if let Some(download) = self.downloads().find(|download| download.load == load) {
+            download.resume = Some((rest, resume_at));
+        }
+    }
+
+    /// Resumes the downloads the network cut, once it may be back. Like
+    /// Covers, they are not rate-limited: they go to a CDN.
+    fn start_due_downloads(&mut self, now: Instant) {
+        let offline_until = self.offline_until(now);
+        let mut due = Vec::new();
+        for download in self.downloads() {
+            let Some((rest, resume_at)) = download.resume.take() else {
+                continue;
+            };
+            match offline_until {
+                _ if resume_at > now => download.resume = Some((rest, resume_at)),
+                Some(retry_at) => download.resume = Some((rest, retry_at)),
+                None => due.push((download.load, rest)),
+            }
+        }
+        for (load, rest) in due {
+            self.spawn(async move { Completion::DownloadStopped(load, rest.finish().await) });
+        }
+    }
+
+    /// The downloads of the current Track and of the next one.
+    fn downloads(&mut self) -> impl Iterator<Item = &mut Download> {
+        [
+            self.current
+                .as_mut()
+                .and_then(|current| current.download.as_mut()),
+            self.prefetch
+                .as_mut()
+                .and_then(|prefetch| prefetch.download.as_mut()),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     /// When load `load` is due to be sent, if it is still wanted.
@@ -932,7 +1013,7 @@ impl App {
         now: Instant,
     ) -> Result<(Status, Option<Listening>), String> {
         Ok(match loaded {
-            Ok(LoadedTrack { media, quality }) => match self.services.player.play(media, now) {
+            Ok(LoadedTrack { media, quality, .. }) => match self.services.player.play(media, now) {
                 Err(PlayError::Undecodable(reason)) => return Err(undecodable(&reason)),
                 Ok(()) => {
                     self.unplayable_in_a_row = 0;
@@ -983,6 +1064,7 @@ impl App {
                 listening: None,
                 status: Status::Failed(message),
                 mix_due: None,
+                download: None,
             });
             return;
         }
@@ -1117,11 +1199,13 @@ impl App {
                     load,
                     send_at: Some(now),
                 },
+                download: None,
             });
         }
         let Some(Prefetch {
             track,
             media: Prefetched::Loading { load, send_at },
+            ..
         }) = &mut self.prefetch
         else {
             return;

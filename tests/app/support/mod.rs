@@ -320,6 +320,22 @@ impl Harness {
         self.settle();
     }
 
+    /// Lets the application work until `condition` holds, without moving
+    /// the clock: for what only the network decides, such as how much of a
+    /// media file has arrived when the CDN holds back the rest.
+    pub fn wait_until(&mut self, condition: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + SETTLE_TIMEOUT;
+        while !condition(self) {
+            assert!(
+                Instant::now() < deadline,
+                "the awaited condition never held:\n{}",
+                self.screen()
+            );
+            std::thread::sleep(Duration::from_millis(1));
+            self.settle();
+        }
+    }
+
     pub fn resize(&mut self, width: u16, height: u16) {
         self.terminal.backend_mut().resize(width, height);
         self.app.handle_event(Event::Resize(width, height));
