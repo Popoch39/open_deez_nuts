@@ -1,16 +1,18 @@
 //! The search popup, opened over the playback screen.
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Flex, Layout, Position, Rect};
-use ratatui::style::Color;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
+use ratatui::widgets::{Paragraph, Wrap};
 use ratatui_image::picker::Picker;
 
 use super::cover::{self, Cover};
+use super::empty_state::EmptyState;
 use super::footer::{self, KeyHint};
 use super::{icons, theme};
 use crate::deezer::{self, Album, AlbumId, Artist, ArtistId, CoverId, Track, TrackId};
@@ -19,6 +21,9 @@ use crate::search_cap::DAILY_SEARCHES;
 /// How long typing must pause before the query is sent, so that a word
 /// typed quickly costs one request instead of one per letter.
 const DEBOUNCE: Duration = Duration::from_millis(300);
+/// How long the selection must stay on a result before its image is asked
+/// for, so that scrolling through the results does not ask for each one.
+const SELECTION_REST: Duration = Duration::from_millis(150);
 
 /// Identifies one sent search, so that its response can be told apart from
 /// the responses to the searches sent before it.
@@ -45,6 +50,16 @@ pub struct SearchPopup {
     views: Vec<View>,
     /// Why the count of today's searches could not be read or saved.
     cap_problem: Option<String>,
+    /// The selected result's Cover or Picture, once asked for.
+    preview: Option<Cover>,
+    /// When the Listener last moved the selection.
+    moved_at: Option<Instant>,
+    /// Whether the last frame had room for the preview panel: images are
+    /// only asked for when they can be seen.
+    preview_shown: Cell<bool>,
+    /// What the loading animations are timed from, so that they are drawn
+    /// from the clock alone.
+    epoch: Instant,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -118,6 +133,16 @@ impl<T> Pending<T> {
                 Ok(loaded) => Self::Loaded(loaded),
                 Err(error) => Self::Failed(error.to_string()),
             };
+        }
+    }
+
+    /// What is loaded made into something else, the rest as it is.
+    fn map<U>(&self, change: impl FnOnce(&T) -> U) -> Pending<U> {
+        match self {
+            Self::Due(due) => Pending::Due(*due),
+            Self::Sent => Pending::Sent,
+            Self::Loaded(loaded) => Pending::Loaded(change(loaded)),
+            Self::Failed(message) => Pending::Failed(message.clone()),
         }
     }
 }
@@ -227,9 +252,54 @@ enum Entry<'a> {
     Album(&'a Album),
 }
 
+impl Entry<'_> {
+    /// A Track's Album Cover, an Album's Cover or an Artist's Picture.
+    fn cover(&self) -> Option<&CoverId> {
+        match self {
+            Self::Track(track) => track.cover.as_ref(),
+            Self::Artist(artist) => artist.picture.as_ref(),
+            Self::Album(album) => album.cover.as_ref(),
+        }
+    }
+
+    fn card(&self) -> Card {
+        match self {
+            Self::Track(track) => track_card(track),
+            Self::Artist(artist) => artist_card(artist),
+            Self::Album(album) => album_card(album),
+        }
+    }
+}
+
 enum View {
     Artist(ArtistView),
     Album(AlbumView),
+}
+
+impl View {
+    /// The opened Artist's Picture or Album's Cover, once asked for.
+    fn image(&self) -> Option<&Cover> {
+        match self {
+            Self::Artist(view) => view.picture.as_ref(),
+            Self::Album(view) => view.cover.as_ref(),
+        }
+    }
+
+    /// Where the image is held once asked for, and the id it is asked for
+    /// by, if the Artist or Album names one.
+    fn image_mut(&mut self) -> (&mut Option<Cover>, Option<&CoverId>) {
+        match self {
+            Self::Artist(view) => (&mut view.picture, view.artist.picture.as_ref()),
+            Self::Album(view) => (&mut view.cover, view.album.cover.as_ref()),
+        }
+    }
+
+    fn card(&self) -> Card {
+        match self {
+            Self::Artist(view) => artist_card(&view.artist),
+            Self::Album(view) => album_card(&view.album),
+        }
+    }
 }
 
 struct ArtistView {
@@ -253,7 +323,7 @@ struct AlbumView {
 impl SearchPopup {
     /// Open, so that the Listener can type a search as soon as the player
     /// starts.
-    pub fn new() -> Self {
+    pub fn new(now: Instant) -> Self {
         Self {
             open: true,
             focus: Focus::Field,
@@ -265,6 +335,10 @@ impl SearchPopup {
             selected: 0,
             views: Vec::new(),
             cap_problem: None,
+            preview: None,
+            moved_at: None,
+            preview_shown: Cell::new(false),
+            epoch: now,
         }
     }
 
@@ -335,7 +409,15 @@ impl SearchPopup {
             };
             return match view_key {
                 ViewKey::Back => {
-                    self.views.pop();
+                    let held = self
+                        .views
+                        .pop()
+                        .and_then(|mut view| view.image_mut().0.take());
+                    // Back on the results, the opened entry is the selected
+                    // one again: its image need not be fetched anew.
+                    if self.views.is_empty() {
+                        self.preview = held;
+                    }
                     KeyOutcome::Handled
                 }
                 ViewKey::Open(album) => {
@@ -362,24 +444,27 @@ impl SearchPopup {
                     return KeyOutcome::Play(track);
                 }
                 Some(Entry::Artist(artist)) => {
+                    let artist = artist.clone();
+                    let picture = take_matching(&mut self.preview, artist.picture.as_ref());
                     self.views.push(View::Artist(ArtistView {
-                        artist: artist.clone(),
-                        picture: None,
+                        artist,
+                        picture,
                         top_tracks: Pending::Due(Some(now)),
                         albums: Pending::Due(Some(now)),
                         selected: 0,
                     }));
                 }
                 Some(Entry::Album(album)) => {
-                    let view = AlbumView::new(album.clone(), now);
+                    let mut view = AlbumView::new(album.clone(), now);
+                    view.cover = take_matching(&mut self.preview, view.album.cover.as_ref());
                     self.views.push(View::Album(view));
                 }
                 Some(Entry::Track(_)) | None => {}
             },
             (Focus::Field, KeyCode::Tab) => self.focus = Focus::Results,
             (Focus::Results, KeyCode::Tab | KeyCode::Char('/')) => self.focus = Focus::Field,
-            (_, KeyCode::Down) | (Focus::Results, KeyCode::Char('j')) => self.select_next(),
-            (_, KeyCode::Up) | (Focus::Results, KeyCode::Char('k')) => self.select_previous(),
+            (_, KeyCode::Down) | (Focus::Results, KeyCode::Char('j')) => self.select_next(now),
+            (_, KeyCode::Up) | (Focus::Results, KeyCode::Char('k')) => self.select_previous(now),
             (Focus::Field, KeyCode::Char(character)) => {
                 self.query.push(character);
                 self.query_changed(now);
@@ -394,14 +479,18 @@ impl SearchPopup {
         KeyOutcome::Handled
     }
 
-    fn select_next(&mut self) {
+    fn select_next(&mut self, now: Instant) {
         if self.selected + 1 < self.result_count() {
             self.selected += 1;
+            self.moved_at = Some(now);
         }
     }
 
-    fn select_previous(&mut self) {
-        self.selected = self.selected.saturating_sub(1);
+    fn select_previous(&mut self, now: Instant) {
+        if self.selected > 0 {
+            self.selected -= 1;
+            self.moved_at = Some(now);
+        }
     }
 
     fn query_changed(&mut self, now: Instant) {
@@ -601,41 +690,53 @@ impl SearchPopup {
         }
     }
 
-    /// The Cover for the header of the view on top, if it is to be asked
-    /// for now: an Album's, or an Artist's Picture drawn as one. Only opened
-    /// views have one: result rows carry none.
-    pub fn due_header_cover(&self) -> Option<&CoverId> {
-        match self.views.last()? {
-            View::Artist(view) if view.picture.is_none() => view.artist.picture.as_ref(),
-            View::Album(view) if view.cover.is_none() => view.album.cover.as_ref(),
-            View::Artist(_) | View::Album(_) => None,
+    /// The Cover or Picture the preview panel is to show and has not asked
+    /// for yet, recorded as asked for: the opened view's, or the selected
+    /// result's, once the selection has rested on it. Only what can be seen
+    /// is asked for, so that browsing does not flood Deezer with image
+    /// requests.
+    pub fn preview_cover_to_fetch(&mut self, now: Instant) -> Option<CoverId> {
+        if !self.open || !self.preview_shown.get() {
+            return None;
         }
+        if let Some(view) = self.views.last_mut() {
+            let (held, cover) = view.image_mut();
+            return asked_for(held, cover);
+        }
+        if self
+            .moved_at
+            .is_some_and(|moved_at| now < moved_at + SELECTION_REST)
+        {
+            return None;
+        }
+        let wanted = self
+            .selected_entry()
+            .and_then(|entry| entry.cover().cloned());
+        if self.preview.as_ref().map(Cover::id) == wanted.as_ref() {
+            return None;
+        }
+        // The Cover of an earlier selection is let go of, still on its way
+        // or not: when it arrives, nothing waits for it.
+        self.preview = wanted.clone().map(Cover::loading);
+        wanted
     }
 
-    /// Records that the due header Cover was asked for.
-    pub fn header_cover_sent(&mut self) {
-        match self.views.last_mut() {
-            Some(View::Artist(view)) => {
-                view.picture = view.artist.picture.clone().map(Cover::loading)
-            }
-            Some(View::Album(view)) => view.cover = view.album.cover.clone().map(Cover::loading),
-            None => {}
-        }
-    }
-
-    /// Hands Cover `id` to the opened views waiting for it; `None` when it
+    /// Hands Cover `id` to the previews waiting for it; `None` when it
     /// could not be had.
-    pub fn header_cover_arrived(
+    pub fn preview_cover_arrived(
         &mut self,
         id: &CoverId,
         image: Option<&image::DynamicImage>,
         picker: &Picker,
     ) {
-        let held = self.views.iter_mut().filter_map(|view| match view {
-            View::Artist(view) => view.picture.as_mut(),
-            View::Album(view) => view.cover.as_mut(),
-        });
-        for cover in held.filter(|cover| cover.id() == id) {
+        let in_views = self
+            .views
+            .iter_mut()
+            .filter_map(|view| view.image_mut().0.as_mut());
+        for cover in in_views
+            .chain(self.preview.as_mut())
+            .filter(|cover| cover.id() == id)
+        {
             cover.arrived(image.cloned(), picker);
         }
     }
@@ -674,53 +775,124 @@ impl SearchPopup {
         SearchId(self.latest.0 + 1)
     }
 
-    /// `accent` marks the selected result.
-    pub fn render(&self, frame: &mut Frame, area: Rect, accent: Color, now: Instant) {
-        let [popup] = Layout::horizontal([Constraint::Percentage(70)])
-            .flex(Flex::Center)
-            .areas(area);
-        let [popup] = Layout::vertical([Constraint::Percentage(80)])
-            .flex(Flex::Center)
-            .areas(popup);
-        frame.render_widget(Clear, popup);
-        let block = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(theme::border())
-            .style(theme::base())
-            .title(Span::styled(
-                format!(" {} Search ", icons::SEARCH),
-                theme::title(theme::DEFAULT_ACCENT),
-            ));
-        let block = match &self.cap_problem {
-            Some(problem) => {
-                block.title_bottom(Span::styled(format!(" {problem} "), theme::dimmed()))
-            }
-            None => block,
+    /// `accent` marks the selected result; `playing` is the Track now
+    /// playing, marked wherever it is listed.
+    pub fn render(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        accent: Color,
+        playing: Option<TrackId>,
+        now: Instant,
+    ) {
+        let wide = area.width >= PREVIEW_MIN_WIDTH;
+        self.preview_shown.set(wide);
+        let opened = self.views.last();
+        // Without the preview panel, the title row is all that is left to
+        // say what was opened.
+        let title = match opened.filter(|_| !wide) {
+            Some(view) => format!(" {} Search · {} ", icons::SEARCH, view.card().name),
+            None => format!(" {} Search ", icons::SEARCH),
         };
-        let inner = block.inner(popup);
-        frame.render_widget(block, popup);
-        match self.views.last() {
-            Some(View::Artist(view)) => return view.render(frame, inner, accent),
-            Some(View::Album(view)) => return view.render(frame, inner, accent),
-            None => {}
+        let (popup, list_and_preview) = theme::render_popup(frame, area, title, accent);
+        let (inner, preview) = if wide {
+            let [list, _, preview] = Layout::horizontal([
+                Constraint::Fill(1),
+                Constraint::Length(2),
+                Constraint::Percentage(PREVIEW_PERCENTAGE),
+            ])
+            .areas(list_and_preview);
+            (list, Some(preview))
+        } else {
+            (list_and_preview, None)
+        };
+        if let Some(problem) = &self.cap_problem {
+            frame.render_widget(
+                Span::styled(format!(" {problem} "), theme::dimmed()),
+                theme::bottom_row(popup),
+            );
+        }
+        let rows = Rows::new(inner, accent, playing);
+        if let Some(view) = opened {
+            if let Some(preview) = preview {
+                render_preview(frame, preview, view.image(), &view.card());
+            }
+            let since = now.saturating_duration_since(self.epoch);
+            return match view {
+                View::Artist(view) => view.render(frame, inner, rows, since),
+                View::Album(view) => view.render(frame, inner, rows, since),
+            };
+        }
+        if let (Some(preview), Some(entry)) = (preview, self.selected_entry()) {
+            // Until the selection rests, the image of an earlier one may
+            // still be held: the placeholder stands in rather than it.
+            let cover = self
+                .preview
+                .as_ref()
+                .filter(|cover| entry.cover() == Some(cover.id()));
+            render_preview(frame, preview, cover, &entry.card());
         }
 
-        let [field, _, results] = Layout::vertical([
+        let under_field = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Fill(1),
-        ])
-        .areas(inner);
-        self.render_field(frame, field);
-        self.render_results(frame, results, accent, now);
+        ]);
+        let [field, _, results] = under_field.areas(inner);
+        self.render_field(frame, field, accent);
+        match self.empty_state() {
+            // Nothing is selected, so the preview panel is blank: the empty
+            // state is centred across it too.
+            Some(empty) => {
+                let [_, _, results] = under_field.areas(list_and_preview);
+                empty.render(frame, results, accent);
+            }
+            None => self.render_results(frame, results, rows, now),
+        }
     }
 
-    fn render_field(&self, frame: &mut Frame, area: Rect) {
+    /// What the results show when there are none to list, before anything
+    /// is typed or once a search matched nothing of any kind.
+    fn empty_state(&self) -> Option<EmptyState> {
+        match &self.results {
+            Results::Idle => Some(EmptyState {
+                icon: Some(icons::SEARCH),
+                title: "Search Deezer".to_owned(),
+                explanation: vec![Line::raw("Find Tracks, Artists and Albums by name")],
+                hints: vec![
+                    KeyHint {
+                        key: "Enter",
+                        action: "Play/Open",
+                    },
+                    KeyHint {
+                        key: "Esc",
+                        action: "Close",
+                    },
+                ],
+            }),
+            Results::Loaded {
+                tracks,
+                artists: Pending::Loaded(artists),
+                albums: Pending::Loaded(albums),
+            } if tracks.is_empty() && artists.is_empty() && albums.is_empty() => Some(EmptyState {
+                icon: Some(icons::SEARCH),
+                title: format!("No match for “{}”", self.searched),
+                explanation: vec![Line::raw("Check the spelling or try fewer words")],
+                hints: vec![KeyHint {
+                    key: "Esc",
+                    action: "Close",
+                }],
+            }),
+            _ => None,
+        }
+    }
+
+    fn render_field(&self, frame: &mut Frame, area: Rect, accent: Color) {
         let prompt = format!(" {} ", icons::SEARCH);
         let width = prompt.chars().count() + self.query.chars().count();
         frame.render_widget(
             Line::from(vec![
-                Span::styled(prompt, theme::title(theme::DEFAULT_ACCENT)),
+                Span::styled(prompt, theme::title(accent)),
                 Span::raw(self.query.as_str()),
             ]),
             area,
@@ -731,50 +903,55 @@ impl SearchPopup {
         frame.set_cursor_position(Position::new(cursor_x.min(area.right()), area.y));
     }
 
-    fn render_results(&self, frame: &mut Frame, area: Rect, accent: Color, now: Instant) {
+    fn render_results(&self, frame: &mut Frame, area: Rect, rows: Rows, now: Instant) {
+        let since = now.saturating_duration_since(self.epoch);
         let lines = match &self.results {
             Results::Idle => Vec::new(),
-            Results::Loading => SKELETON_WIDTHS
-                .iter()
-                .flat_map(|&(name, details)| skeleton_card(name, details))
-                .collect(),
+            Results::Loading => {
+                let list = SectionList::new(self.selected, rows, &self.searched, since);
+                let (tracks, artists, albums) = (Pending::Sent, Pending::Sent, Pending::Sent);
+                return render_sections(list, frame, area, &tracks, &artists, &albums);
+            }
             Results::Loaded {
                 tracks,
                 artists,
                 albums,
             } => {
-                self.render_loaded(frame, area, accent, tracks, artists, albums);
-                return;
+                let list = SectionList::new(self.selected, rows, &self.searched, since);
+                let tracks = Pending::Loaded(tracks.as_slice());
+                return render_sections(list, frame, area, &tracks, artists, albums);
             }
-            Results::Failed(message) => vec![Line::styled(
-                format!("{CARD_MARGIN}{message}"),
-                theme::dimmed(),
-            )],
+            Results::Failed(message) => vec![failure(message.clone())],
             Results::Offline => vec![
-                Line::styled(
-                    format!("{CARD_MARGIN}{} Offline", icons::OFFLINE),
+                notice(
+                    Some(icons::OFFLINE),
+                    "Offline".to_owned(),
                     theme::title(theme::RED),
                 ),
-                Line::styled(
-                    format!("{CARD_MARGIN}Results will appear once Deezer is reachable again"),
+                notice(
+                    None,
+                    "Results will appear once Deezer is reachable again".to_owned(),
                     theme::dimmed(),
                 ),
             ],
             Results::DailyLimitReached { until } => vec![
-                Line::styled(
-                    format!("{CARD_MARGIN}Daily search limit reached"),
+                notice(
+                    Some(icons::WARNING),
+                    "Daily search limit reached".to_owned(),
                     theme::title(theme::RED),
                 ),
-                Line::styled(
+                notice(
+                    None,
                     format!(
-                        "{CARD_MARGIN}Next search available in {}",
+                        "Next search available in {}",
                         format_wait(until.saturating_duration_since(now))
                     ),
                     theme::dimmed(),
                 ),
-                Line::styled(
+                notice(
+                    None,
                     format!(
-                        "{CARD_MARGIN}At most {DAILY_SEARCHES} searches a day, so that Deezer does not block odn"
+                        "At most {DAILY_SEARCHES} searches a day, so that Deezer does not block odn"
                     ),
                     theme::dimmed(),
                 ),
@@ -782,23 +959,21 @@ impl SearchPopup {
         };
         frame.render_widget(Paragraph::new(lines), area);
     }
+}
 
-    /// The Tracks, then the Artists, then the Albums, each under a heading.
-    fn render_loaded(
-        &self,
-        frame: &mut Frame,
-        area: Rect,
-        accent: Color,
-        tracks: &[Track],
-        artists: &Pending<Vec<Artist>>,
-        albums: &Pending<Vec<Album>>,
-    ) {
-        let mut list = SectionList::new(self.selected, accent, &self.searched);
-        list.section("Tracks", &Pending::Loaded(tracks), track_card);
-        list.section("Artists", artists, artist_card);
-        list.section("Albums", albums, album_card);
-        list.render(frame, area);
-    }
+/// The Tracks, then the Artists, then the Albums, each under a heading.
+fn render_sections(
+    mut list: SectionList,
+    frame: &mut Frame,
+    area: Rect,
+    tracks: &Pending<&[Track]>,
+    artists: &Pending<Vec<Artist>>,
+    albums: &Pending<Vec<Album>>,
+) {
+    list.section("Tracks", tracks, track_card);
+    list.section("Artists", artists, artist_card);
+    list.section("Albums", albums, album_card);
+    list.render(frame, area);
 }
 
 /// Sections of two-line cards under headings, with one selection running
@@ -806,24 +981,30 @@ impl SearchPopup {
 struct SectionList<'a> {
     lines: Vec<Line<'static>>,
     selected: usize,
-    /// Marks the selected card.
-    accent: Color,
+    rows: Rows,
     /// Index of the first card of the next section.
     next_index: usize,
     /// The line after the selected card.
     selection_end: usize,
     searched: &'a str,
+    /// Where the loading animations are in their cycle.
+    since: Duration,
+    /// The line where the first section's placeholders go, if it is still
+    /// loading: as many as the height leaves once every section is laid out.
+    fill_at: Option<usize>,
 }
 
 impl<'a> SectionList<'a> {
-    fn new(selected: usize, accent: Color, searched: &'a str) -> Self {
+    fn new(selected: usize, rows: Rows, searched: &'a str, since: Duration) -> Self {
         Self {
             lines: Vec::new(),
             selected,
-            accent,
+            rows,
             next_index: 0,
             selection_end: 0,
             searched,
+            since,
+            fill_at: None,
         }
     }
 
@@ -831,16 +1012,29 @@ impl<'a> SectionList<'a> {
         &mut self,
         name: &'static str,
         items: &Pending<L>,
-        card: impl Fn(&T, Option<Color>) -> [Line<'static>; 2],
+        card: impl Fn(&T) -> Card,
     ) {
-        if !self.lines.is_empty() {
+        let first = self.lines.is_empty();
+        if !first {
             self.lines.push(Line::default());
         }
-        self.lines.push(heading(name));
+        let loading = matches!(items, Pending::Due(_) | Pending::Sent);
+        let mut heading = heading(name);
+        if loading {
+            heading.push_span(Span::raw(" "));
+            heading.push_span(Span::styled(
+                spinner_frame(self.since),
+                Style::new().fg(self.rows.accent),
+            ));
+        }
+        self.lines.push(heading);
         match items {
+            Pending::Due(_) | Pending::Sent if first => self.fill_at = Some(self.lines.len()),
             Pending::Due(_) | Pending::Sent => {
-                let (name, details) = SKELETON_WIDTHS[0];
-                self.lines.extend(skeleton_card(name, details));
+                for index in 0..PLACEHOLDERS {
+                    let card = placeholder_card(index, self.rows.accent, self.since);
+                    self.lines.extend(card);
+                }
             }
             Pending::Loaded(items) if items.as_ref().is_empty() => {
                 self.lines.push(empty_section(name, self.searched));
@@ -848,22 +1042,31 @@ impl<'a> SectionList<'a> {
             Pending::Loaded(items) => {
                 for item in items.as_ref() {
                     let selected = self.next_index == self.selected;
-                    self.lines
-                        .extend(card(item, selected.then_some(self.accent)));
+                    self.lines.extend(self.rows.card(&card(item), selected));
                     if selected {
                         self.selection_end = self.lines.len();
                     }
                     self.next_index += 1;
                 }
             }
-            Pending::Failed(message) => self.lines.push(Line::styled(
-                format!("{CARD_MARGIN}{name} could not be found. {message}"),
-                theme::dimmed(),
-            )),
+            Pending::Failed(message) => self
+                .lines
+                .push(failure(format!("{name} could not be found. {message}"))),
         }
     }
 
-    fn render(self, frame: &mut Frame, area: Rect) {
+    fn render(mut self, frame: &mut Frame, area: Rect) {
+        if let Some(at) = self.fill_at {
+            let room = usize::from(area.height).saturating_sub(self.lines.len());
+            let count = (room / usize::from(CARD_HEIGHT)).max(1);
+            let cards =
+                (0..count).flat_map(|index| placeholder_card(index, self.rows.accent, self.since));
+            let before = self.lines.len();
+            self.lines.splice(at..at, cards);
+            if self.selection_end > at {
+                self.selection_end += self.lines.len() - before;
+            }
+        }
         frame.render_widget(scrolled_to(self.lines, self.selection_end, area), area);
     }
 }
@@ -925,22 +1128,9 @@ impl ArtistView {
         ViewKey::Outcome(KeyOutcome::Handled)
     }
 
-    /// The Artist's name and details, then their Top Tracks, then their
-    /// Albums.
-    fn render(&self, frame: &mut Frame, area: Rect, accent: Color) {
-        let [header, _, list_area] = Layout::vertical([
-            Constraint::Length(HEADER_HEIGHT),
-            Constraint::Length(1),
-            Constraint::Fill(1),
-        ])
-        .areas(area);
-        render_header(
-            frame,
-            header,
-            self.picture.as_ref(),
-            artist_card(&self.artist, None),
-        );
-        let mut list = SectionList::new(self.selected, accent, &self.artist.name);
+    /// The Artist's Top Tracks, then their Albums.
+    fn render(&self, frame: &mut Frame, list_area: Rect, rows: Rows, since: Duration) {
+        let mut list = SectionList::new(self.selected, rows, &self.artist.name, since);
         list.section("Top Tracks", &self.top_tracks, track_card);
         list.section("Albums", &self.albums, album_card);
         list.render(frame, list_area);
@@ -984,73 +1174,75 @@ impl AlbumView {
         ViewKey::Outcome(KeyOutcome::Handled)
     }
 
-    /// The Album's name and details, then its Tracks in order.
-    fn render(&self, frame: &mut Frame, area: Rect, accent: Color) {
-        let [header, _, list] = Layout::vertical([
-            Constraint::Length(HEADER_HEIGHT),
-            Constraint::Length(1),
-            Constraint::Fill(1),
-        ])
-        .areas(area);
-        render_header(
-            frame,
-            header,
-            self.cover.as_ref(),
-            album_card(&self.album, None),
-        );
-        let lines = match &self.tracks {
-            Pending::Due(_) | Pending::Sent => SKELETON_WIDTHS
+    /// The Album's Tracks in order.
+    fn render(&self, frame: &mut Frame, list_area: Rect, rows: Rows, since: Duration) {
+        // Numbered by their place on the Album, which a card cannot know.
+        let cards = self.tracks.map(|tracks| {
+            tracks
                 .iter()
-                .flat_map(|&(name, details)| skeleton_card(name, details))
-                .collect(),
-            Pending::Failed(message) => vec![Line::styled(
-                format!("{CARD_MARGIN}{message}"),
-                theme::dimmed(),
-            )],
-            Pending::Loaded(tracks) => {
-                let lines: Vec<_> = tracks
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(index, track)| {
-                        album_track_card(
-                            index + 1,
-                            track,
-                            (index == self.selected).then_some(accent),
-                        )
-                    })
-                    .collect();
-                let selection_end = (self.selected + 1) * usize::from(CARD_HEIGHT);
-                frame.render_widget(scrolled_to(lines, selection_end, list), list);
-                return;
-            }
-        };
-        frame.render_widget(Paragraph::new(lines), list);
+                .enumerate()
+                .map(|(index, track)| album_track_card(index + 1, track))
+                .collect::<Vec<_>>()
+        });
+        let mut list = SectionList::new(self.selected, rows, &self.album.title, since);
+        list.section("Tracks", &cards, Card::clone);
+        list.render(frame, list_area);
     }
 }
 
-/// Rows of an opened Artist's or Album's header: enough for the Cover to
-/// be recognised while leaving most of the popup to the list below.
-const HEADER_HEIGHT: u16 = 6;
+/// Terminal width from which the search popup has room for the preview
+/// panel beside its list; below it, the list keeps the whole width to stay
+/// readable.
+const PREVIEW_MIN_WIDTH: u16 = 110;
+/// Share of the popup's width the preview panel takes.
+const PREVIEW_PERCENTAGE: u16 = 35;
+/// Rows kept under the image for the name and details.
+const PREVIEW_TEXT_HEIGHT: u16 = 4;
 
-/// The Cover, or its placeholder, then the card beside it.
-fn render_header(
-    frame: &mut Frame,
-    area: Rect,
-    cover: Option<&Cover>,
-    [name, details]: [Line<'static>; 2],
-) {
+/// The Cover, or its placeholder, then the name and details in full under
+/// it.
+fn render_preview(frame: &mut Frame, area: Rect, cover: Option<&Cover>, card: &Card) {
     // Terminal cells are about twice as tall as wide: this keeps it square.
-    let [cover_area, _, card_area] = Layout::horizontal([
-        Constraint::Length(HEADER_HEIGHT * 2),
+    let side = (area.width / 2).min(area.height.saturating_sub(PREVIEW_TEXT_HEIGHT + 1));
+    let [image, _, text] = Layout::vertical([
+        Constraint::Length(side),
         Constraint::Length(1),
         Constraint::Fill(1),
     ])
     .areas(area);
-    cover::render(frame, cover_area, cover);
-    let [card_area] = Layout::vertical([Constraint::Length(CARD_HEIGHT)])
+    let [image] = Layout::horizontal([Constraint::Length(side * 2)])
         .flex(Flex::Center)
-        .areas(card_area);
-    frame.render_widget(Paragraph::new(vec![name, details]), card_area);
+        .areas(image);
+    cover::render(frame, image, cover);
+    let name_style = if card.playable {
+        theme::bright_bold()
+    } else {
+        theme::dimmed()
+    };
+    let lines = vec![
+        Line::styled(card.name.clone(), name_style),
+        Line::styled(card.details.clone(), theme::dimmed()),
+    ];
+    frame.render_widget(
+        Paragraph::new(lines).wrap(Wrap { trim: true }).centered(),
+        text,
+    );
+}
+
+/// The Cover `preview` holds, taken out of it if it is Cover `id`, for
+/// an opened entry to show without fetching it again.
+fn take_matching(preview: &mut Option<Cover>, id: Option<&CoverId>) -> Option<Cover> {
+    preview.take_if(|cover| Some(cover.id()) == id)
+}
+
+/// The id of `cover` to ask for, recorded in `held` as asked for, unless
+/// it already was.
+fn asked_for(held: &mut Option<Cover>, cover: Option<&CoverId>) -> Option<CoverId> {
+    if held.is_some() {
+        return None;
+    }
+    *held = cover.cloned().map(Cover::loading);
+    cover.cloned()
 }
 
 /// `lines`, scrolled just enough for the line before `selection_end` to
@@ -1061,43 +1253,170 @@ fn scrolled_to(lines: Vec<Line<'_>>, selection_end: usize, area: Rect) -> Paragr
 }
 
 fn heading(name: &'static str) -> Line<'static> {
-    Line::styled(format!("{CARD_MARGIN}{name}"), theme::dimmed())
+    Line::styled(
+        format!("{CARD_MARGIN}{}", name.to_lowercase()),
+        theme::heading(),
+    )
 }
 
 fn empty_section(kind: &str, searched: &str) -> Line<'static> {
-    Line::styled(
-        format!("{CARD_MARGIN}No {kind} match “{searched}”"),
+    notice(
+        None,
+        format!("No {kind} match “{searched}”"),
         theme::dimmed(),
     )
 }
 
+/// The warning in red in the icon slot, the reason muted beside it.
+fn failure(message: String) -> Line<'static> {
+    Line::from(vec![
+        Span::raw(CARD_MARGIN),
+        Span::styled(icons::WARNING, Style::new().fg(theme::RED)),
+        Span::raw(" "),
+        Span::styled(message, theme::dimmed()),
+    ])
+}
+
+/// A line of a list that is not a card, aligned with the cards' names so
+/// that it reads as part of the list; `icon` sits in their icon slot.
+pub(super) fn notice(icon: Option<&'static str>, text: String, style: Style) -> Line<'static> {
+    let icon = icon.unwrap_or(" ");
+    Line::from(vec![
+        Span::raw(CARD_MARGIN),
+        Span::styled(icon, style),
+        Span::raw(" "),
+        Span::styled(text, style),
+    ])
+}
+
 pub(super) const CARD_HEIGHT: u16 = 2;
 
-/// Two lines: the name in bold, then the Artist, Album and duration dimmed.
-/// `selected`: the accent it is marked with when it is the selected one.
-pub(super) fn track_card(track: &Track, selected: Option<Color>) -> [Line<'static>; 2] {
+/// What a card shows, before it is fitted to the width of its list.
+#[derive(Clone)]
+pub(super) struct Card {
+    kind: Kind,
+    name: String,
+    /// Joined by `·`.
+    details: String,
+    playable: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Track(TrackId),
+    Artist,
+    Album,
+}
+
+/// How every list draws its cards, in the style of herdr's sidebar.
+#[derive(Clone, Copy)]
+pub(super) struct Rows {
+    width: usize,
+    /// Tints the selection and marks the Track now playing.
+    accent: Color,
+    playing: Option<TrackId>,
+}
+
+impl Rows {
+    /// Cards as wide as `area`.
+    pub(super) fn new(area: Rect, accent: Color, playing: Option<TrackId>) -> Self {
+        Self {
+            width: usize::from(area.width),
+            accent,
+            playing,
+        }
+    }
+
+    /// The icon and the name, then the details under the name. The
+    /// selected card is tinted across the whole width rather than marked,
+    /// and each line is cut to fit so that the card keeps its two lines.
+    pub(super) fn card(&self, card: &Card, selected: bool) -> [Line<'static>; 2] {
+        let icon = match card.kind {
+            Kind::Track(id) if self.playing == Some(id) => {
+                Span::styled(icons::PLAYING, Style::new().fg(self.accent))
+            }
+            Kind::Track(_) => Span::styled(icons::TRACK, theme::dimmed()),
+            Kind::Artist => Span::styled(icons::ARTIST, theme::dimmed()),
+            Kind::Album => Span::styled(icons::ALBUM, theme::dimmed()),
+        };
+        let name_style = match (card.playable, selected) {
+            (false, _) => theme::dimmed(),
+            (true, true) => theme::bright_bold(),
+            (true, false) => theme::soft(),
+        };
+        let room = self.width.saturating_sub(CARD_MARGIN.len() + 2);
+        let lines = [
+            Line::from(vec![
+                Span::raw(CARD_MARGIN),
+                icon,
+                Span::raw(" "),
+                Span::styled(truncate(&card.name, room), name_style),
+            ]),
+            Line::from(vec![
+                Span::raw(CARD_MARGIN),
+                Span::raw("  "),
+                Span::styled(truncate(&card.details, room), theme::dimmed()),
+            ]),
+        ];
+        let style = if selected {
+            Style::new().bg(theme::selection(self.accent))
+        } else {
+            Style::new()
+        };
+        lines.map(|mut line| {
+            let rest = self.width.saturating_sub(line.width());
+            line.push_span(Span::raw(" ".repeat(rest)));
+            line.style(style)
+        })
+    }
+}
+
+/// `text` cut to `width` cells, ending with `…` when it had to be cut.
+fn truncate(text: &str, width: usize) -> String {
+    if Span::raw(text).width() <= width {
+        return text.to_owned();
+    }
+    let mut cut = String::new();
+    for character in text.chars() {
+        cut.push(character);
+        if Span::raw(cut.as_str()).width() + 1 > width {
+            cut.pop();
+            break;
+        }
+    }
+    cut.push('…');
+    cut
+}
+
+/// The name, then the Artist, Album and duration.
+pub(super) fn track_card(track: &Track) -> Card {
     let details = format!(
         "{} · {} · {}",
         track.artist,
         track.album,
         format_duration(track.duration)
     );
-    card(track.title.clone(), details, selected, track.playable)
+    Card {
+        kind: Kind::Track(track.id),
+        name: track.title.clone(),
+        details,
+        playable: track.playable,
+    }
 }
 
 /// A Track within its Album: its number on the Album, and no Album name.
-fn album_track_card(number: usize, track: &Track, selected: Option<Color>) -> [Line<'static>; 2] {
+fn album_track_card(number: usize, track: &Track) -> Card {
     let details = format!("{} · {}", track.artist, format_duration(track.duration));
-    card(
-        format!("{number}. {}", track.title),
+    Card {
+        kind: Kind::Track(track.id),
+        name: format!("{number}. {}", track.title),
         details,
-        selected,
-        track.playable,
-    )
+        playable: track.playable,
+    }
 }
 
 /// The Artist, then the Track count and year of release when they are known.
-fn album_card(album: &Album, selected: Option<Color>) -> [Line<'static>; 2] {
+fn album_card(album: &Album) -> Card {
     let details = [
         Some(album.artist.clone()),
         album.track_count.map(|count| format!("{count} Tracks")),
@@ -1107,53 +1426,94 @@ fn album_card(album: &Album, selected: Option<Color>) -> [Line<'static>; 2] {
     .flatten()
     .collect::<Vec<_>>()
     .join(" · ");
-    card(album.title.clone(), details, selected, true)
+    Card {
+        kind: Kind::Album,
+        name: album.title.clone(),
+        details,
+        playable: true,
+    }
 }
 
-fn artist_card(artist: &Artist, selected: Option<Color>) -> [Line<'static>; 2] {
-    let details = format!("{} Albums", artist.album_count);
-    card(artist.name.clone(), details, selected, true)
-}
-
-/// A Track known not to play is dimmed whole.
-fn card(
-    name: String,
-    details: String,
-    selected: Option<Color>,
-    playable: bool,
-) -> [Line<'static>; 2] {
-    let (margin, name_style) = match selected {
-        Some(accent) => (
-            Span::styled(SELECTED_MARGIN, theme::title(accent)),
-            theme::title(accent),
-        ),
-        None => (Span::raw(CARD_MARGIN), theme::bold()),
-    };
-    let name_style = if playable {
-        name_style
-    } else {
-        theme::dimmed()
-    };
-    [
-        Line::from(vec![margin.clone(), Span::styled(name, name_style)]),
-        Line::from(vec![margin, Span::styled(details, theme::dimmed())]),
-    ]
+fn artist_card(artist: &Artist) -> Card {
+    Card {
+        kind: Kind::Artist,
+        name: artist.name.clone(),
+        details: format!("{} Albums", artist.album_count),
+        playable: true,
+    }
 }
 
 pub(super) const CARD_MARGIN: &str = "  ";
-const SELECTED_MARGIN: &str = "▌ ";
 
 /// Name and details widths of the placeholder cards, uneven so that they
 /// read as text to come rather than as a bar.
-const SKELETON_WIDTHS: [(usize, usize); 4] = [(24, 36), (18, 30), (28, 34), (16, 26)];
+const PLACEHOLDER_WIDTHS: [(usize, usize); 4] = [(24, 36), (18, 30), (28, 34), (16, 26)];
 
-fn skeleton_card(name_width: usize, details_width: usize) -> [Line<'static>; 2] {
-    [name_width, details_width].map(|width| {
-        Line::from(vec![
-            Span::raw(CARD_MARGIN),
-            Span::styled("▒".repeat(width), theme::border()),
-        ])
-    })
+/// Placeholder cards of a loading section other than the first: enough to
+/// show what is coming without pushing the sections below out of sight.
+const PLACEHOLDERS: usize = 3;
+
+/// Columns the shimmer sweeps: up to the end of the widest placeholder.
+const SHIMMER_SPAN: usize = CARD_MARGIN.len() + 2 + widest_placeholder();
+const SHIMMER_WIDTH: usize = 8;
+
+const fn widest_placeholder() -> usize {
+    let mut widest = 0;
+    let mut index = 0;
+    while index < PLACEHOLDER_WIDTHS.len() {
+        let (name, details) = PLACEHOLDER_WIDTHS[index];
+        if name > widest {
+            widest = name;
+        }
+        if details > widest {
+            widest = details;
+        }
+        index += 1;
+    }
+    widest
+}
+const SHIMMER_PERIOD: Duration = Duration::from_secs(1);
+
+const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const SPINNER_FRAME: Duration = Duration::from_millis(80);
+
+fn spinner_frame(since: Duration) -> &'static str {
+    let frame = since.as_millis() / SPINNER_FRAME.as_millis();
+    SPINNER[(frame % SPINNER.len() as u128) as usize]
+}
+
+/// The `index`th placeholder of a section: shaped like a card, with bars
+/// where its icon, name and details will be, and the shimmer over them.
+fn placeholder_card(index: usize, accent: Color, since: Duration) -> [Line<'static>; 2] {
+    let (name, details) = PLACEHOLDER_WIDTHS[index % PLACEHOLDER_WIDTHS.len()];
+    let phase = (since.as_secs_f32() / SHIMMER_PERIOD.as_secs_f32()).fract();
+    let band_start = phase * SHIMMER_SPAN as f32;
+    let bar = |column: usize| {
+        // Wraps around, so that some bar is always under the band.
+        let into_band = (column as f32 - band_start).rem_euclid(SHIMMER_SPAN as f32);
+        let tint = if into_band < SHIMMER_WIDTH as f32 {
+            theme::shimmer(accent)
+        } else {
+            theme::placeholder(accent)
+        };
+        Span::styled(" ", Style::new().bg(tint))
+    };
+    let icon = CARD_MARGIN.len();
+    let text = icon + 2;
+    let line = |bars: &mut dyn Iterator<Item = usize>| {
+        let mut spans = vec![Span::raw(CARD_MARGIN)];
+        let mut column = icon;
+        for at in bars {
+            spans.push(Span::raw(" ".repeat(at - column)));
+            spans.push(bar(at));
+            column = at + 1;
+        }
+        Line::from(spans)
+    };
+    [
+        line(&mut std::iter::once(icon).chain(text..text + name)),
+        line(&mut (text..text + details)),
+    ]
 }
 
 /// Whole minutes, rounded up so that the wait is never shorter than said.

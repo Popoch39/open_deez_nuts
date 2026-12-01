@@ -8,7 +8,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::Color;
 use ratatui::text::Line;
-use ratatui::widgets::{Block, BorderType, Paragraph};
+use ratatui::widgets::Paragraph;
 use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 use ratatui_image::{Resize, StatefulImage};
@@ -72,7 +72,7 @@ pub fn accent(cover: Option<&Cover>) -> Color {
 /// The Cover in `area`, or a placeholder while there is none to show.
 pub fn render(frame: &mut Frame, area: Rect, cover: Option<&Cover>) {
     let Some(Image::Loaded(protocol)) = cover.map(|cover| &cover.image) else {
-        render_placeholder(frame, area);
+        render_placeholder(frame, area, accent(cover));
         return;
     };
     let mut protocol = protocol.borrow_mut();
@@ -82,16 +82,12 @@ pub fn render(frame: &mut Frame, area: Rect, cover: Option<&Cover>) {
         &mut *protocol,
     );
     if let Some(Err(_)) = protocol.last_encoding_result() {
-        render_placeholder(frame, area);
+        render_placeholder(frame, area, accent(cover));
     }
 }
 
-fn render_placeholder(frame: &mut Frame, area: Rect) {
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(theme::border());
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+fn render_placeholder(frame: &mut Frame, area: Rect, accent: Color) {
+    let inner = theme::render_panel(frame, area, accent);
     let [middle] = Layout::vertical([Constraint::Length(1)])
         .flex(Flex::Center)
         .areas(inner);

@@ -5,8 +5,9 @@ use std::time::Instant;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Flex, Layout, Position, Rect};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
+use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use super::{icons, theme};
 use crate::arl_store::ARL_VARIABLE;
@@ -170,20 +171,16 @@ impl SignInScreen {
         let [popup] = Layout::horizontal([Constraint::Max(72)])
             .flex(Flex::Center)
             .areas(area);
-        let [popup] = Layout::vertical([Constraint::Length(15)])
+        let [popup] = Layout::vertical([Constraint::Length(18)])
             .flex(Flex::Center)
             .areas(popup);
-        let block = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(theme::border())
-            .title(Span::styled(
-                format!(" {} Sign in to Deezer ", icons::KEY),
-                theme::title(theme::DEFAULT_ACCENT),
-            ));
-        let inner = block.inner(popup);
-        frame.render_widget(block, popup);
+        // Nothing plays before signing in, so no Cover can give an accent.
+        let inner = theme::render_panel(frame, popup, theme::DEFAULT_ACCENT);
 
-        let [help, field, _, status] = Layout::vertical([
+        let [name, title, _, help, field, _, status] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
             Constraint::Length(9),
             Constraint::Length(1),
             Constraint::Length(1),
@@ -191,6 +188,14 @@ impl SignInScreen {
         ])
         .horizontal_margin(1)
         .areas(inner);
+        frame.render_widget(
+            Line::styled("odn", theme::title(theme::DEFAULT_ACCENT)).centered(),
+            name,
+        );
+        frame.render_widget(
+            Line::styled(format!("{} Sign in to Deezer", icons::KEY), theme::bold()).centered(),
+            title,
+        );
         frame.render_widget(
             Paragraph::new(vec![
                 Line::styled("Paste your ARL to sign in.", theme::bold()),
@@ -230,6 +235,10 @@ impl SignInScreen {
         let mask = "•".repeat(self.field.chars().count().min(room));
         let width = prompt.chars().count() + mask.chars().count();
         frame.render_widget(
+            Block::new().style(Style::new().bg(theme::badge(theme::DEFAULT_ACCENT))),
+            area,
+        );
+        frame.render_widget(
             Line::from(vec![
                 Span::styled(prompt, theme::title(theme::DEFAULT_ACCENT)),
                 Span::raw(mask),
@@ -246,9 +255,7 @@ impl SignInScreen {
 
     fn status_line(&self) -> Line<'_> {
         match &self.status {
-            Status::Checking { .. } => {
-                Line::styled("Signing in…", theme::title(theme::DEFAULT_ACCENT))
-            }
+            Status::Checking { .. } => Line::styled("Signing in…", theme::dimmed()),
             Status::Editing {
                 problem: Some(problem),
             } => Line::styled(problem.as_str(), theme::title(theme::RED)),

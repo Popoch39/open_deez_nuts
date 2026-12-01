@@ -8,7 +8,9 @@ use ratatui::style::{Color, Modifier};
 
 use crate::listens::{accept_listens, listens};
 use crate::mix::{MIX_CALL, RECORDED_MIX, next_line, serve_media_of, starts_with_samples_of};
+use crate::search::{placeholder_cards, popup_shows, shimmer, spinner_beside};
 use crate::support::{Harness, Upstream};
+use crate::visual_language::assert_footer_keys_are_badges;
 
 const SEARCH_TITLE: &str = "\u{f002} Search";
 const TOP_TRACKS_CALL: &str = "/artist/27/top?limit=10";
@@ -136,8 +138,9 @@ fn search_results_show_artists_between_tracks_and_albums_as_cards() {
     let name_y = details_y - 1;
     let name_line = screen.lines().nth(usize::from(name_y)).unwrap_or_default();
     assert!(name_line.contains("Daft Punk"), "{screen}");
+    // Not selected: only the selected name is bold.
     assert!(
-        harness
+        !harness
             .cell(details_x, name_y)
             .modifier
             .contains(Modifier::BOLD)
@@ -150,7 +153,8 @@ fn search_results_show_artists_between_tracks_and_albums_as_cards() {
 
 #[test]
 fn opening_an_artist_shows_their_top_tracks_then_their_albums() {
-    let mut harness = Harness::launch();
+    // Wide enough for the preview panel, which names the Artist.
+    let mut harness = Harness::launch_with_size(120, 30);
     serve_search(&harness);
 
     open_daft_punk(&mut harness);
@@ -158,9 +162,8 @@ fn opening_an_artist_shows_their_top_tracks_then_their_albums() {
     let screen = harness.screen();
     assert!(screen.contains(SEARCH_TITLE), "{screen}");
     assert!(!screen.contains("Justice"), "{screen}");
-    let header = position_of(&harness, "Daft Punk").1;
     let rows: Vec<u16> = [
-        "Top Tracks",
+        "top tracks",
         "Instant Crush",
         "Get Lucky (Radio Edit",
         "One More Time",
@@ -171,7 +174,17 @@ fn opening_an_artist_shows_their_top_tracks_then_their_albums() {
     .iter()
     .map(|text| position_of(&harness, text).1)
     .collect();
-    assert!(header < rows[0], "{screen}");
+    // Beside the list rather than above it, which starts at the top.
+    let preview = position_of(&harness, "39 Albums").0;
+    assert!(
+        preview > position_of(&harness, "Instant Crush").0,
+        "{screen}"
+    );
+    assert_eq!(
+        rows[0],
+        position_of(&harness, SEARCH_TITLE).1 + 1,
+        "{screen}"
+    );
     assert!(rows.windows(2).all(|pair| pair[0] < pair[1]), "{screen}");
     let targets = public_api_targets(&harness);
     assert!(targets.iter().any(|target| target == TOP_TRACKS_CALL));
@@ -187,6 +200,7 @@ fn starting_an_artist_plays_their_top_tracks_in_order_of_popularity() {
     open_daft_punk(&mut harness);
     let in_the_artist = footer(&harness);
     assert!(in_the_artist.contains("s Start Artist"), "{in_the_artist}");
+    assert_footer_keys_are_badges(&harness);
 
     harness.press(KeyCode::Char('s'));
 
@@ -257,14 +271,15 @@ fn when_the_top_tracks_end_a_mix_seeded_by_the_last_one_takes_over() {
 
 #[test]
 fn opening_one_of_the_artists_albums_shows_the_album_screen() {
-    let mut harness = Harness::launch();
+    // Wide enough for the preview panel, which names the Album.
+    let mut harness = Harness::launch_with_size(120, 30);
     serve_search(&harness);
 
     enter_on_daft_punk_entry(&mut harness, 4);
 
     let screen = harness.screen();
     assert!(screen.contains("Discovery"), "{screen}");
-    assert!(!screen.contains("Top Tracks"), "{screen}");
+    assert!(!screen.contains("top tracks"), "{screen}");
     let rows: Vec<u16> = ["One More Time", "Aerodynamic", "Digital Love"]
         .iter()
         .map(|title| position_of(&harness, title).1)
@@ -280,7 +295,7 @@ fn escape_goes_back_one_level_at_a_time_then_closes_the_popup() {
 
     harness.press(KeyCode::Esc);
     let screen = harness.screen();
-    assert!(screen.contains("Top Tracks"), "{screen}");
+    assert!(screen.contains("top tracks"), "{screen}");
 
     harness.press(KeyCode::Esc);
     let screen = harness.screen();
@@ -305,7 +320,7 @@ fn reopening_the_popup_after_starting_an_artist_returns_to_the_artist() {
 
     let screen = harness.screen();
     assert!(screen.contains(SEARCH_TITLE), "{screen}");
-    assert!(screen.contains("Top Tracks"), "{screen}");
+    assert!(screen.contains("top tracks"), "{screen}");
     harness.press(KeyCode::Esc);
     assert!(harness.screen().contains("Justice"));
 }
@@ -355,4 +370,38 @@ fn a_top_track_played_from_an_artist_is_reported_as_played_from_their_top_tracks
     assert_eq!(listens[0]["media"]["id"], INSTANT_CRUSH.to_string());
     assert_eq!(listens[0]["ctxt"]["t"], "artist_top");
     assert_eq!(listens[0]["ctxt"]["id"], "27");
+}
+
+#[test]
+fn an_artists_lists_load_with_the_same_placeholders_shimmer_and_spinners_as_the_search() {
+    let mut harness = Harness::launch();
+    serve_search(&harness);
+    let deezer = harness.deezer();
+    deezer.hold(Upstream::PublicApi, "GET", TOP_TRACKS_CALL);
+    deezer.hold(Upstream::PublicApi, "GET", ARTIST_ALBUMS_CALL);
+
+    open_daft_punk(&mut harness);
+    harness.advance(Duration::from_millis(10));
+
+    let screen = harness.screen();
+    assert!(placeholder_cards(&harness, "top tracks") >= 1, "{screen}");
+    assert_eq!(placeholder_cards(&harness, "albums"), 3, "{screen}");
+    let spinners = ["top tracks", "albums"].map(|name| spinner_beside(&harness, name));
+    assert!(spinners.iter().all(Option::is_some), "{screen}");
+    let (tint, before) = shimmer(&harness, &["top tracks", "albums"]);
+    harness.advance(Duration::from_millis(250));
+    let (_, after) = shimmer(&harness, &["top tracks", "albums"]);
+    assert_ne!(before, after, "{}", harness.screen());
+
+    let deezer = harness.deezer();
+    deezer.release(Upstream::PublicApi, "GET", TOP_TRACKS_CALL);
+    deezer.release(Upstream::PublicApi, "GET", ARTIST_ALBUMS_CALL);
+    harness.advance(Duration::from_millis(10));
+
+    let screen = harness.screen();
+    assert!(screen.contains("Instant Crush"), "{screen}");
+    assert!(screen.contains("Discovery"), "{screen}");
+    assert_eq!(spinner_beside(&harness, "top tracks"), None, "{screen}");
+    assert_eq!(spinner_beside(&harness, "albums"), None, "{screen}");
+    assert!(!popup_shows(&harness, tint), "{screen}");
 }

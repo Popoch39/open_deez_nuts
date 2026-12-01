@@ -18,7 +18,7 @@ use crate::support::{
     read_fixture, synthetic_media,
 };
 
-/// The title of the sign-in screen's border.
+/// The title of the sign-in screen.
 const SIGN_IN_TITLE: &str = "Sign in to Deezer";
 
 /// The ARL the Listener pastes once the first one has expired.

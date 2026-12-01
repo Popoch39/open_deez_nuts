@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use ratatui::crossterm::event::KeyCode;
+use ratatui::style::Modifier;
 
 use crate::mix::{
     AROUND_THE_WORLD, DIGITAL_LOVE, MIX_CALL, RATE_LIMIT_WINDOW, serve_media_of, serve_refill,
@@ -10,6 +11,7 @@ use crate::mix::{
 };
 use crate::playing::{TRACK_SECONDS, play_first_result, serve_track};
 use crate::support::{Harness, Upstream};
+use crate::visual_language::{assert_centred_in_panel, assert_hint_is_a_badge, luminance};
 
 const QUEUE_TITLE: &str = "\u{f03a} Queue";
 const QUEUE_KEY: KeyCode = KeyCode::Char('u');
@@ -36,10 +38,14 @@ fn listed(harness: &Harness) -> Vec<String> {
         "Digital Love",
         "Something About Us",
     ];
+    // The popup ends where its tint does.
+    let panel = harness.cell(column as u16, title_row as u16).bg;
     screen
         .lines()
+        .enumerate()
         .skip(title_row + 1)
-        .take_while(|line| !line.chars().skip(column).take(1).any(|c| c == '─'))
+        .take_while(|&(row, _)| harness.cell(column as u16, row as u16).bg == panel)
+        .map(|(_, line)| line)
         .filter_map(|line| names.iter().find(|name| line.contains(*name)))
         .map(|name| (*name).to_owned())
         .collect()
@@ -67,10 +73,10 @@ fn serve_long_mix(harness: &Harness, count: u64) {
 
 /// Where `text` first appears on screen, as (row, column).
 fn position_of(screen: &str, text: &str) -> Option<(usize, usize)> {
-    screen
-        .lines()
-        .enumerate()
-        .find_map(|(row, line)| line.find(text).map(|column| (row, column)))
+    screen.lines().enumerate().find_map(|(row, line)| {
+        line.find(text)
+            .map(|byte| (row, line[..byte].chars().count()))
+    })
 }
 
 #[test]
@@ -89,6 +95,30 @@ fn a_key_opens_a_popup_listing_the_upcoming_tracks_in_order_as_cards() {
     // Two-line cards: the details sit under the name.
     let details = screen.lines().nth(first.0 + 1).unwrap_or_default();
     assert!(details.contains("Daft Punk · Discovery"), "{screen}");
+}
+
+#[test]
+fn queued_tracks_are_drawn_like_search_results() {
+    let mut harness = Harness::launch();
+    serve_track_and_mix(&harness);
+    play_first_result(&mut harness);
+
+    harness.press(QUEUE_KEY);
+
+    let screen = harness.screen();
+    let (row, column) = position_of(&screen, "Aerodynamic").expect(&screen);
+    let (x, y) = (column as u16, row as u16);
+    assert_ne!(harness.cell(x - 2, y).symbol().trim(), "", "{screen}");
+    // The details sit under the name, past the icon.
+    let details_column =
+        position_of(&screen, "Daft Punk · Discovery · 3:32").map(|(_, column)| column);
+    assert_eq!(details_column, Some(column), "{screen}");
+    let name = harness.cell(x, y);
+    assert!(!name.modifier.contains(Modifier::BOLD), "{screen}");
+    assert!(
+        luminance(name.fg) > luminance(harness.cell(x, y + 1).fg),
+        "{screen}"
+    );
 }
 
 #[test]
@@ -232,6 +262,48 @@ fn an_empty_queue_says_so() {
     let screen = harness.screen();
     assert!(screen.contains(QUEUE_TITLE), "{screen}");
     assert!(screen.contains("Nothing is queued"), "{screen}");
+}
+
+#[test]
+fn an_empty_queue_says_so_in_the_middle_of_the_popup_and_tells_how_tracks_get_queued() {
+    let mut harness = Harness::launch();
+    harness.press(KeyCode::Esc);
+
+    harness.press(QUEUE_KEY);
+
+    let screen = harness.screen();
+    let (title_row, _) = position_of(&screen, QUEUE_TITLE).expect(&screen);
+    let nothing = assert_centred_in_panel(
+        &harness,
+        QUEUE_TITLE,
+        title_row as u16 + 1,
+        "Nothing is queued",
+    );
+    let (how, _) = position_of(
+        &screen,
+        "Starting an Album or an Artist queues the Tracks after it",
+    )
+    .expect(&screen);
+    assert!(usize::from(nothing) < how, "{screen}");
+    assert_hint_is_a_badge(&harness, "Esc", "Close");
+}
+
+#[test]
+fn at_the_smallest_size_an_empty_queue_wraps_its_explanation_and_gives_up_its_keys() {
+    let mut harness = Harness::launch_with_size(60, 16);
+    harness.press(KeyCode::Esc);
+
+    harness.press(QUEUE_KEY);
+
+    let screen = harness.screen();
+    assert!(screen.contains("Nothing is queued"), "{screen}");
+    let explanation: String = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        explanation.contains("When the Queue runs out, a Mix of similar Tracks takes over"),
+        "{screen}"
+    );
+    // Only the footer's.
+    assert_eq!(screen.matches("Esc Close").count(), 1, "{screen}");
 }
 
 #[test]

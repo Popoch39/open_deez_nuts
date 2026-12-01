@@ -14,3 +14,8 @@ pub const WARNING: &str = "\u{f071}";
 pub const OFFLINE: &str = "\u{f05aa}";
 pub const VOLUME: &str = "\u{f028}";
 pub const COVER: &str = "\u{f0025}";
+pub const TRACK: &str = "\u{f075a}";
+pub const ARTIST: &str = "\u{f0803}";
+pub const ALBUM: &str = "\u{f51f}";
+/// In the icon slot of the Track now playing, wherever it is listed.
+pub const PLAYING: &str = "●";

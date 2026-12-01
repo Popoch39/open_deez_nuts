@@ -257,7 +257,7 @@ impl App {
                 ));
             }
         }
-        let mut search = SearchPopup::new();
+        let mut search = SearchPopup::new(services.clock.now());
         let search_cap = match services.search_times_store.load() {
             Ok(sent) => SearchCap::new(sent),
             // Searching stays possible; the Listener is told the count may
@@ -609,7 +609,7 @@ impl App {
         self.start_due_prefetch(now);
         self.start_due_listens(now);
         self.follow_cover();
-        self.start_due_header_cover();
+        self.start_due_preview_cover(now);
         self.start_due_search(now);
         self.start_due_catalogue_requests(now);
     }
@@ -720,20 +720,20 @@ impl App {
 
     fn cover_arrived(&mut self, id: &CoverId, image: Option<image::DynamicImage>) {
         self.search
-            .header_cover_arrived(id, image.as_ref(), &self.services.picker);
+            .preview_cover_arrived(id, image.as_ref(), &self.services.picker);
         if let Some(cover) = self.cover.as_mut().filter(|cover| cover.id() == id) {
             cover.arrived(image, &self.services.picker);
         }
     }
 
-    /// Fetches the Cover of the opened Artist or Album header, if one is
-    /// due. Like the playing Track's Cover, it is not rate-limited.
-    fn start_due_header_cover(&mut self) {
-        let Some(id) = self.search.due_header_cover().cloned() else {
+    /// Fetches the Cover or Picture the search popup's preview is to show,
+    /// if one is due. Like the playing Track's Cover, it is not
+    /// rate-limited.
+    fn start_due_preview_cover(&mut self, now: Instant) {
+        let Some(id) = self.search.preview_cover_to_fetch(now) else {
             return;
         };
         let request = self.services.deezer.cover(&id);
-        self.search.header_cover_sent();
         self.spawn(async move {
             let image = request
                 .await
@@ -1418,10 +1418,16 @@ impl App {
             Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
         if let Some(sign_in) = self.account.sign_in_screen() {
             sign_in.render(frame, main);
-            footer::render(frame, footer_area, &footer::sign_in_keys());
+            footer::render(
+                frame,
+                footer_area,
+                &footer::sign_in_keys(),
+                theme::DEFAULT_ACCENT,
+            );
             return;
         }
         let now = self.services.clock.now();
+        let accent = cover::accent(self.cover.as_ref());
         let now_playing = self.current.as_ref().and_then(|current| {
             let (state, heard_audio) = match &current.status {
                 Status::Loading { .. } => (playback_screen::State::Loading, None),
@@ -1441,11 +1447,15 @@ impl App {
         });
         let next = self.queue.next();
         let offline = matches!(self.connection, Connection::Offline { .. });
-        playback_screen::render(
+        playback_screen::render(frame, main, now_playing.as_ref(), next);
+        if self.search.is_open() || self.queue_popup.is_open() {
+            theme::dim(frame.buffer_mut(), main, accent);
+        }
+        // Drawn over the dimming: what they report happened on its own, and
+        // a popup opened meanwhile must not hide it.
+        playback_screen::render_indicators(
             frame,
             main,
-            now_playing.as_ref(),
-            next,
             self.services.player.volume(),
             self.volume_problem.as_deref(),
             offline,
@@ -1453,9 +1463,9 @@ impl App {
         if let Some(notice) = self.notice.as_ref().filter(|notice| now < notice.until) {
             playback_screen::render_notice(frame, main, &notice.text);
         }
+        let playing = self.current.as_ref().map(|current| current.track.id);
         let key_hints = if self.search.is_open() {
-            self.search
-                .render(frame, main, cover::accent(self.cover.as_ref()), now);
+            self.search.render(frame, main, accent, playing, now);
             self.search.key_hints()
         } else if self.queue_popup.is_open() {
             let upcoming: Vec<_> = self
@@ -1464,12 +1474,13 @@ impl App {
                 .into_iter()
                 .flat_map(Queue::upcoming)
                 .collect();
-            self.queue_popup.render(frame, main, &upcoming);
+            self.queue_popup
+                .render(frame, main, &upcoming, accent, playing);
             footer::queue_keys(self.services.player.progress(now).is_some(), next.is_some())
         } else {
             footer::playback_keys(self.services.player.progress(now).is_some(), next.is_some())
         };
-        footer::render(frame, footer_area, &key_hints);
+        footer::render(frame, footer_area, &key_hints, accent);
     }
 }
 

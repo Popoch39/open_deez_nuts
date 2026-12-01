@@ -7,7 +7,11 @@ use ratatui::style::{Color, Modifier};
 
 use crate::listens::{accept_listens, listens};
 use crate::mix::{MIX_CALL, RECORDED_MIX, next_line, serve_media_of, starts_with_samples_of};
+use crate::search::{
+    placeholder_cards, popup_shows, selected_rows, selected_track, shimmer, spinner_beside,
+};
 use crate::support::{Harness, Upstream};
+use crate::visual_language::assert_footer_keys_are_badges;
 
 const SEARCH_TITLE: &str = "\u{f002} Search";
 const ALBUM_CALL: &str = "/album/302127";
@@ -121,14 +125,47 @@ fn search_results_show_albums_alongside_tracks_as_cards() {
     let name_y = details_y - 1;
     let name_line = screen.lines().nth(usize::from(name_y)).unwrap_or_default();
     assert!(name_line.contains("Discovery"), "{screen}");
+    // Not selected: only the selected name is bold.
     assert!(
-        harness
+        !harness
             .cell(details_x, name_y)
             .modifier
             .contains(Modifier::BOLD)
     );
     assert_eq!(harness.cell(details_x, details_y).fg, TOKYO_NIGHT_COMMENT);
     assert!(position_of(&harness, "Random Access Memories").1 < name_y);
+}
+
+#[test]
+fn an_opened_albums_tracks_are_cards_with_the_same_selection_as_the_search() {
+    let mut harness = Harness::launch();
+    serve_search_and_album(&harness);
+    open_discovery(&mut harness);
+
+    harness.press(KeyCode::Down);
+
+    let screen = harness.screen();
+    assert_eq!(selected_track(&harness), "2. Aerodynamic", "{screen}");
+    let (x, y) = position_of(&harness, "2. Aerodynamic");
+    assert_eq!(selected_rows(&harness), [y, y + 1], "{screen}");
+    assert_ne!(harness.cell(x - 2, y).symbol().trim(), "", "{screen}");
+    assert!(!screen.contains("▌"), "{screen}");
+}
+
+#[test]
+fn the_track_now_playing_is_marked_in_its_album() {
+    let mut harness = Harness::launch();
+    serve_search_and_album(&harness);
+    serve_media_of(&harness, AERODYNAMIC);
+    play_discovery_from(&mut harness, 1);
+
+    harness.press(KeyCode::Char('/'));
+
+    let screen = harness.screen();
+    let (x, y) = position_of(&harness, "2. Aerodynamic");
+    assert_eq!(harness.cell(x - 2, y).symbol(), "●", "{screen}");
+    let (x, y) = position_of(&harness, "3. Digital Love");
+    assert_ne!(harness.cell(x - 2, y).symbol(), "●", "{screen}");
 }
 
 #[test]
@@ -287,6 +324,7 @@ fn escape_goes_back_from_the_album_to_the_results_then_closes_the_popup() {
     open_discovery(&mut harness);
     let in_the_album = footer(&harness);
     assert!(in_the_album.contains("Esc Back"), "{in_the_album}");
+    assert_footer_keys_are_badges(&harness);
 
     harness.press(KeyCode::Esc);
 
@@ -318,4 +356,34 @@ fn a_track_played_from_an_album_is_reported_as_played_from_its_album_page() {
     assert_eq!(listens[0]["media"]["id"], DIGITAL_LOVE.to_string());
     assert_eq!(listens[0]["ctxt"]["t"], "album_page");
     assert_eq!(listens[0]["ctxt"]["id"], "302127");
+}
+
+#[test]
+fn an_albums_tracks_load_with_the_same_placeholders_shimmer_and_spinner_as_the_search() {
+    let mut harness = Harness::launch();
+    serve_search_and_album(&harness);
+    harness
+        .deezer()
+        .hold(Upstream::PublicApi, "GET", ALBUM_CALL);
+
+    open_discovery(&mut harness);
+    harness.advance(Duration::from_millis(10));
+
+    let screen = harness.screen();
+    assert!(placeholder_cards(&harness, "tracks") >= 1, "{screen}");
+    assert!(spinner_beside(&harness, "tracks").is_some(), "{screen}");
+    let (tint, before) = shimmer(&harness, &["tracks"]);
+    harness.advance(Duration::from_millis(250));
+    let (_, after) = shimmer(&harness, &["tracks"]);
+    assert_ne!(before, after, "{}", harness.screen());
+
+    harness
+        .deezer()
+        .release(Upstream::PublicApi, "GET", ALBUM_CALL);
+    harness.advance(Duration::from_millis(10));
+
+    let screen = harness.screen();
+    assert!(screen.contains("1. One More Time"), "{screen}");
+    assert_eq!(spinner_beside(&harness, "tracks"), None, "{screen}");
+    assert!(!popup_shows(&harness, tint), "{screen}");
 }

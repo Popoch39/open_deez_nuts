@@ -5,13 +5,16 @@ use std::cell::Cell;
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use ratatui::layout::{Constraint, Flex, Layout, Rect};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
+use ratatui::layout::Rect;
+use ratatui::style::Color;
+use ratatui::text::Line;
+use ratatui::widgets::Paragraph;
 
-use super::search_popup::{CARD_HEIGHT, CARD_MARGIN, track_card};
+use super::empty_state::EmptyState;
+use super::footer::KeyHint;
+use super::search_popup::{CARD_HEIGHT, Rows, track_card};
 use super::{icons, theme};
-use crate::deezer::Track;
+use crate::deezer::{Track, TrackId};
 
 pub struct QueuePopup {
     open: bool,
@@ -60,28 +63,33 @@ impl QueuePopup {
     }
 
     /// `upcoming`: the Tracks of the Queue, in the order they will play.
-    pub fn render(&self, frame: &mut Frame, area: Rect, upcoming: &[&Track]) {
-        let [popup] = Layout::horizontal([Constraint::Percentage(70)])
-            .flex(Flex::Center)
-            .areas(area);
-        let [popup] = Layout::vertical([Constraint::Percentage(80)])
-            .flex(Flex::Center)
-            .areas(popup);
-        frame.render_widget(Clear, popup);
-        let block = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(theme::border())
-            .style(theme::base())
-            .title(Span::styled(
-                format!(" {} Queue ", icons::QUEUE),
-                theme::title(theme::DEFAULT_ACCENT),
-            ));
-        let inner = block.inner(popup);
-        frame.render_widget(block, popup);
+    /// `accent`: what the panel is tinted from. `playing`: the Track now
+    /// playing, marked if it is queued again.
+    pub fn render(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        upcoming: &[&Track],
+        accent: Color,
+        playing: Option<TrackId>,
+    ) {
+        let (_, inner) =
+            theme::render_popup(frame, area, format!(" {} Queue ", icons::QUEUE), accent);
 
         if upcoming.is_empty() {
-            let empty = Line::styled(format!("{CARD_MARGIN}Nothing is queued"), theme::dimmed());
-            frame.render_widget(empty, inner);
+            let empty = EmptyState {
+                icon: Some(icons::QUEUE),
+                title: "Nothing is queued".to_owned(),
+                explanation: vec![
+                    Line::raw("Starting an Album or an Artist queues the Tracks after it"),
+                    Line::raw("When the Queue runs out, a Mix of similar Tracks takes over"),
+                ],
+                hints: vec![KeyHint {
+                    key: "Esc",
+                    action: "Close",
+                }],
+            };
+            empty.render(frame, inner, accent);
             return;
         }
         let visible_cards = usize::from(inner.height / CARD_HEIGHT).max(1);
@@ -89,11 +97,12 @@ impl QueuePopup {
         // The Queue shrinks as Tracks are played, so a scroll position kept
         // from before may now be past the end.
         let first = self.first.min(upcoming.len().saturating_sub(visible_cards));
+        let rows = Rows::new(inner, accent, playing);
         let lines: Vec<_> = upcoming
             .iter()
             .skip(first)
             .take(visible_cards)
-            .flat_map(|track| track_card(track, None))
+            .flat_map(|track| rows.card(&track_card(track), false))
             .collect();
         frame.render_widget(Paragraph::new(lines), inner);
     }
