@@ -67,6 +67,11 @@ cargo test
 The tests never reach Deezer and need no ARL: they drive the application
 headlessly against recorded responses in `tests/fixtures/deezer/`.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as
+described in [SECURITY.md](SECURITY.md).
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE).

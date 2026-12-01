@@ -1,0 +1,46 @@
+name: Bug report
+description: Something in odn does not work as expected.
+labels: [bug, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Never paste your ARL** or any other secret here.
+        For a security problem, use the private vulnerability report instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Search for "…"
+        2. Open the Album
+        3. Press Enter on the first Track
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: odn version or commit
+      description: The commit you installed from (`cargo install --list` shows it).
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS and terminal
+      placeholder: Arch Linux, Ghostty 1.2, JetBrainsMono Nerd Font
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Anything useful. Redact your ARL if it appears.
+      render: text
