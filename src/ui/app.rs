@@ -14,9 +14,11 @@ use ratatui_image::picker::Picker;
 
 mod account;
 mod listen_reports;
+mod queue_state;
 
 use account::{ARL_EXPIRED, Account};
 use listen_reports::ListenReports;
+use queue_state::{QueueId, QueueState};
 
 use super::cover::{self, Cover};
 use super::playback_screen::{self, NowPlaying};
@@ -79,11 +81,6 @@ enum Completion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct LoadId(u64);
 
-/// Identifies one Queue, so that a Mix asked for by a Queue that has since
-/// been replaced is dropped when it arrives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QueueId(u64);
-
 /// The Track last started, from its start until it ends.
 struct Current {
     track: Track,
@@ -95,15 +92,6 @@ struct Current {
     /// one; `None` once it has been. Asked once per Track, so that a Mix
     /// that brings nothing new is not asked for again and again.
     mix_due: Option<Instant>,
-}
-
-/// A Mix that could not be fetched for lack of network. It is asked for
-/// again even if its seed has ended meanwhile, so that the music resumes
-/// once the network is back.
-struct MixRetry {
-    queue: QueueId,
-    seed: Track,
-    send_at: Instant,
 }
 
 /// A Track played before the current one, with where it was played from
@@ -196,14 +184,10 @@ pub struct App {
     search: SearchPopup,
     queue_popup: QueuePopup,
     current: Option<Current>,
-    queue: Option<Queue>,
-    queue_id: QueueId,
-    /// Where the Listener started the Queue from, for its Listens.
-    queue_context: Option<ListenContext>,
+    queue: QueueState,
     prefetch: Option<Prefetch>,
     /// The Cover of the current Track, the only one held.
     cover: Option<Cover>,
-    mix_retry: Option<MixRetry>,
     notice: Option<Notice>,
     /// Tracks that failed to play this session, dimmed wherever they are
     /// listed again.
@@ -260,12 +244,9 @@ impl App {
             search: SearchPopup::new(),
             queue_popup: QueuePopup::new(),
             current: None,
-            queue: None,
-            queue_id: QueueId(0),
-            queue_context: None,
+            queue: QueueState::new(),
             prefetch: None,
             cover: None,
-            mix_retry: None,
             notice: None,
             unplayable: HashSet::new(),
             unplayable_in_a_row: 0,
@@ -346,7 +327,7 @@ impl App {
         if self.queue_popup.is_open() {
             let upcoming = self
                 .queue
-                .as_ref()
+                .queue()
                 .map_or(0, |queue| queue.upcoming().count());
             if self.queue_popup.handle_key(key, upcoming) {
                 return;
@@ -384,9 +365,7 @@ impl App {
     /// Plays `track`, then `queue`, in place of whatever was playing and
     /// queued.
     fn start_queue(&mut self, queue: Queue, track: Track, context: ListenContext, now: Instant) {
-        self.queue = Some(queue);
-        self.queue_id = QueueId(self.queue_id.0 + 1);
-        self.queue_context = Some(context.clone());
+        self.queue.start(queue, context.clone());
         self.prefetch = None;
         self.start(track, context, now);
     }
@@ -394,20 +373,8 @@ impl App {
     /// Moves on to the next Track of the Queue, if it has one, using its
     /// media when it has already been loaded.
     fn play_next(&mut self, now: Instant) {
-        let Some(queue) = &mut self.queue else {
+        let Some((track, context)) = self.queue.advance() else {
             return;
-        };
-        let Some(track) = queue.advance() else {
-            return;
-        };
-        let context = match queue.mix_seed_of(track.id) {
-            Some(seed) => ListenContext::Mix { seed_id: seed.id },
-            None => {
-                let Some(context) = self.queue_context.clone() else {
-                    return;
-                };
-                context
-            }
         };
         match self.prefetch.take() {
             Some(prefetch) if prefetch.track.id == track.id => {
@@ -451,7 +418,7 @@ impl App {
             && let Some(current) = &self.current
             && let Some(preceding) = self
                 .queue
-                .as_ref()
+                .queue()
                 .and_then(|queue| queue.preceding(current.track.id))
         {
             let (track, context) = (preceding.clone(), current.context.clone());
@@ -482,7 +449,7 @@ impl App {
     fn step_back(&mut self, track: Track, context: ListenContext, now: Instant) {
         self.services.player.stop(now);
         self.listen_ended(Some(track.id));
-        if let (Some(current), Some(queue)) = (self.current.take(), &mut self.queue) {
+        if let (Some(current), Some(queue)) = (self.current.take(), self.queue.queue_mut()) {
             queue.put_back(current.track);
         }
         self.start(track, context, now);
@@ -523,11 +490,7 @@ impl App {
     fn playback_stopped(&mut self, error: PlayError, now: Instant) {
         match error {
             PlayError::Undecodable(reason) => {
-                let next = self
-                    .queue
-                    .as_ref()
-                    .and_then(Queue::next)
-                    .map(|next| next.id);
+                let next = self.queue.queue().and_then(Queue::next).map(|next| next.id);
                 self.listen_ended(next);
                 if let Some(current) = self.current.take() {
                     self.skip(current.track, current.context, undecodable(&reason), now);
@@ -965,7 +928,7 @@ impl App {
                 "{} Tracks in a row could not be played, so playback stopped. This one: {reason}",
                 self.unplayable_in_a_row
             ))
-        } else if self.queue.as_ref().and_then(Queue::next).is_none() {
+        } else if self.queue.next().is_none() {
             Some(load_failure(
                 LoadError::Unavailable(reason),
                 &self.services.config_path,
@@ -1001,10 +964,10 @@ impl App {
         let Some(session) = self.account.session() else {
             return;
         };
-        if self.mix_retry.is_some() {
+        if self.queue.is_retrying_mix() {
             return;
         }
-        let (Some(current), Some(queue)) = (&mut self.current, &self.queue) else {
+        let (Some(current), Some(queue)) = (&mut self.current, self.queue.queue()) else {
             return;
         };
         if !matches!(current.status, Status::Playing)
@@ -1018,7 +981,7 @@ impl App {
         }) {
             Ok(request) => {
                 current.mix_due = None;
-                let queue = self.queue_id;
+                let queue = self.queue.id();
                 let seed = current.track.clone();
                 self.spawn(async move {
                     Completion::Mix {
@@ -1038,21 +1001,14 @@ impl App {
         let Some(session) = self.account.session() else {
             return;
         };
-        let Some(retry) = &mut self.mix_retry else {
+        let Some(seed_id) = self.queue.due_mix_retry(now) else {
             return;
         };
-        if retry.queue != self.queue_id {
-            self.mix_retry = None;
-            return;
-        }
-        if retry.send_at > now {
-            return;
-        }
         match send_due(offline_until, now, || {
-            self.services.deezer.mix(session, retry.seed.id)
+            self.services.deezer.mix(session, seed_id)
         }) {
             Ok(request) => {
-                let Some(MixRetry { queue, seed, .. }) = self.mix_retry.take() else {
+                let Some((queue, seed)) = self.queue.mix_retry_sent() else {
                     return;
                 };
                 self.spawn(async move {
@@ -1063,12 +1019,12 @@ impl App {
                     }
                 });
             }
-            Err(retry_at) => retry.send_at = retry_at,
+            Err(retry_at) => self.queue.mix_retry_postponed(retry_at),
         }
     }
 
     fn mix_arrived(&mut self, queue: QueueId, seed: Track, tracks: Result<Vec<Track>, LoadError>) {
-        if matches!(tracks, Err(LoadError::SessionExpired)) && queue == self.queue_id {
+        if matches!(tracks, Err(LoadError::SessionExpired)) && queue == self.queue.id() {
             let now = self.services.clock.now();
             // Asked for again once there is a session Deezer accepts.
             if let Some(current) = &mut self.current
@@ -1081,22 +1037,14 @@ impl App {
         }
         if let Err(LoadError::Failed(deezer::Error::Unreachable(_))) = tracks {
             let send_at = self.network_lost(self.services.clock.now());
-            if queue == self.queue_id {
-                self.mix_retry = Some(MixRetry {
-                    queue,
-                    seed,
-                    send_at,
-                });
-            }
+            self.queue.retry_mix(queue, seed, send_at);
             return;
         }
         self.connection = Connection::Online;
         // A Mix that could not be fetched is asked for again with the next
         // Track; until then the Queue plays what it has.
-        if let (Some(current_queue), Ok(tracks)) = (&mut self.queue, tracks)
-            && queue == self.queue_id
-        {
-            current_queue.add_mix(seed, tracks);
+        if let Ok(tracks) = tracks {
+            self.queue.add_mix(queue, seed, tracks);
         }
     }
 
@@ -1114,7 +1062,7 @@ impl App {
         {
             return;
         }
-        let Some(next) = self.queue.as_ref().and_then(Queue::next) else {
+        let Some(next) = self.queue.next() else {
             return;
         };
         if self
@@ -1166,11 +1114,7 @@ impl App {
             if let Err(error) = self.services.player.update(now) {
                 self.playback_stopped(error, now);
             } else if self.services.player.progress(now).is_none() {
-                let next = self
-                    .queue
-                    .as_ref()
-                    .and_then(Queue::next)
-                    .map(|next| next.id);
+                let next = self.queue.queue().and_then(Queue::next).map(|next| next.id);
                 self.listen_ended(next);
                 self.leave_current();
             }
@@ -1368,7 +1312,7 @@ impl App {
                 cover: self.cover.as_ref(),
             })
         });
-        let next = self.queue.as_ref().and_then(Queue::next);
+        let next = self.queue.next();
         let offline = matches!(self.connection, Connection::Offline { .. });
         playback_screen::render(
             frame,
@@ -1387,7 +1331,12 @@ impl App {
                 .render(frame, main, cover::accent(self.cover.as_ref()));
             self.search.key_hints()
         } else if self.queue_popup.is_open() {
-            let upcoming: Vec<_> = self.queue.iter().flat_map(Queue::upcoming).collect();
+            let upcoming: Vec<_> = self
+                .queue
+                .queue()
+                .into_iter()
+                .flat_map(Queue::upcoming)
+                .collect();
             self.queue_popup.render(frame, main, &upcoming);
             footer::queue_keys(self.services.player.progress(now).is_some(), next.is_some())
         } else {
