@@ -23,6 +23,7 @@ const PRODUCT_NAME: &str = "odn";
 const MASK: &str = "••••";
 /// Muted help text on the sign-in screen.
 const SIGN_IN_HELP: &str = "cookie named arl";
+const TOKYO_NIGHT_RED: Color = Color::Rgb(0xf7, 0x76, 0x8e);
 
 /// Where `text` first appears on screen, as (column, row).
 pub(crate) fn position_of(harness: &Harness, text: &str) -> (u16, u16) {
@@ -182,6 +183,27 @@ fn the_search_popup_is_a_tinted_panel_over_a_dimmed_screen() {
     assert_eq!(dimmed.symbol(), "N", "{}", harness.screen());
     assert!(luminance(dimmed.fg) < luminance(undimmed));
     assert_eq!(dimmed.bg, outside);
+}
+
+#[test]
+fn notices_on_the_playback_screen_are_not_dimmed_behind_a_popup() {
+    let mut harness = Harness::launch();
+    harness.deezer().go_offline();
+
+    for character in "daft punk".chars() {
+        harness.press(KeyCode::Char(character));
+    }
+    harness.advance(PAUSE);
+
+    // The playback screen's indicator, on its top row above the popup.
+    let (x, y) = position_of(&harness, "Offline");
+    assert_eq!(y, 0, "{}", harness.screen());
+    assert_eq!(
+        harness.cell(x, y).fg,
+        TOKYO_NIGHT_RED,
+        "{}",
+        harness.screen()
+    );
 }
 
 #[test]

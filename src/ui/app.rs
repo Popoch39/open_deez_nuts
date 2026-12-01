@@ -609,7 +609,7 @@ impl App {
         self.start_due_prefetch(now);
         self.start_due_listens(now);
         self.follow_cover();
-        self.start_due_preview_cover();
+        self.start_due_preview_cover(now);
         self.start_due_search(now);
         self.start_due_catalogue_requests(now);
     }
@@ -729,8 +729,8 @@ impl App {
     /// Fetches the Cover or Picture the search popup's preview is to show,
     /// if one is due. Like the playing Track's Cover, it is not
     /// rate-limited.
-    fn start_due_preview_cover(&mut self) {
-        let Some(id) = self.search.preview_cover_to_fetch() else {
+    fn start_due_preview_cover(&mut self, now: Instant) {
+        let Some(id) = self.search.preview_cover_to_fetch(now) else {
             return;
         };
         let request = self.services.deezer.cover(&id);
@@ -1447,20 +1447,21 @@ impl App {
         });
         let next = self.queue.next();
         let offline = matches!(self.connection, Connection::Offline { .. });
-        playback_screen::render(
+        playback_screen::render(frame, main, now_playing.as_ref(), next);
+        if self.search.is_open() || self.queue_popup.is_open() {
+            theme::dim(frame.buffer_mut(), main, accent);
+        }
+        // Drawn over the dimming: what they report happened on its own, and
+        // a popup opened meanwhile must not hide it.
+        playback_screen::render_indicators(
             frame,
             main,
-            now_playing.as_ref(),
-            next,
             self.services.player.volume(),
             self.volume_problem.as_deref(),
             offline,
         );
         if let Some(notice) = self.notice.as_ref().filter(|notice| now < notice.until) {
             playback_screen::render_notice(frame, main, &notice.text);
-        }
-        if self.search.is_open() || self.queue_popup.is_open() {
-            theme::dim(frame.buffer_mut(), main, accent);
         }
         let playing = self.current.as_ref().map(|current| current.track.id);
         let key_hints = if self.search.is_open() {

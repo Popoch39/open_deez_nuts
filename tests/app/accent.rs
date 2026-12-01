@@ -16,11 +16,14 @@ use crate::playing::{
 };
 use crate::search::selection_tint;
 use crate::support::Harness;
+use crate::visual_language::position_of;
 use crate::visualizer::{baseline, drawn, noise};
 
 const TOKYO_NIGHT_BLUE: Color = Color::Rgb(0x7a, 0xa2, 0xf7);
 /// What marks the Track now playing wherever it is listed.
 const PLAYING: &str = "●";
+const SEARCH_TITLE: &str = "\u{f002} Search";
+const QUEUE_TITLE: &str = "\u{f03a} Queue";
 
 /// Whether `tint` leans towards red rather than blue.
 fn leans_red(tint: Color) -> bool {
@@ -99,6 +102,26 @@ fn the_selection_takes_the_accent_of_the_cover() {
 
     assert_drawn_in(&harness, &[PLAYING], accent_of_cover(RED));
     assert!(leans_red(selection_tint(&harness)), "{}", harness.screen());
+}
+
+#[test]
+fn the_popup_titles_take_the_accent_of_the_cover() {
+    let mut harness = Harness::launch();
+    serve_track_and_mix(&harness);
+    serve_search_with_cover(&harness, PICTURE);
+    serve_cover(&harness, PICTURE, RED);
+    play_first_result(&mut harness);
+    harness.advance(Duration::from_secs(1));
+    let accent = accent_of_cover(RED);
+
+    harness.press(KeyCode::Char('/'));
+    let (x, y) = position_of(&harness, SEARCH_TITLE);
+    assert_eq!(harness.cell(x, y).fg, accent, "{}", harness.screen());
+
+    harness.press(KeyCode::Esc);
+    harness.press(KeyCode::Char('u'));
+    let (x, y) = position_of(&harness, QUEUE_TITLE);
+    assert_eq!(harness.cell(x, y).fg, accent, "{}", harness.screen());
 }
 
 #[test]

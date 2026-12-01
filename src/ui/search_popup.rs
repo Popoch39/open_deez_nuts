@@ -20,6 +20,9 @@ use crate::search_cap::DAILY_SEARCHES;
 /// How long typing must pause before the query is sent, so that a word
 /// typed quickly costs one request instead of one per letter.
 const DEBOUNCE: Duration = Duration::from_millis(300);
+/// How long the selection must stay on a result before its image is asked
+/// for, so that scrolling through the results does not ask for each one.
+const SELECTION_REST: Duration = Duration::from_millis(150);
 
 /// Identifies one sent search, so that its response can be told apart from
 /// the responses to the searches sent before it.
@@ -48,6 +51,8 @@ pub struct SearchPopup {
     cap_problem: Option<String>,
     /// The selected result's Cover or Picture, once asked for.
     preview: Option<Cover>,
+    /// When the Listener last moved the selection.
+    moved_at: Option<Instant>,
     /// Whether the last frame had room for the preview panel: images are
     /// only asked for when they can be seen.
     preview_shown: Cell<bool>,
@@ -127,6 +132,16 @@ impl<T> Pending<T> {
                 Ok(loaded) => Self::Loaded(loaded),
                 Err(error) => Self::Failed(error.to_string()),
             };
+        }
+    }
+
+    /// What is loaded made into something else, the rest as it is.
+    fn map<U>(&self, change: impl FnOnce(&T) -> U) -> Pending<U> {
+        match self {
+            Self::Due(due) => Pending::Due(*due),
+            Self::Sent => Pending::Sent,
+            Self::Loaded(loaded) => Pending::Loaded(change(loaded)),
+            Self::Failed(message) => Pending::Failed(message.clone()),
         }
     }
 }
@@ -260,6 +275,32 @@ enum View {
     Album(AlbumView),
 }
 
+impl View {
+    /// The opened Artist's Picture or Album's Cover, once asked for.
+    fn image(&self) -> Option<&Cover> {
+        match self {
+            Self::Artist(view) => view.picture.as_ref(),
+            Self::Album(view) => view.cover.as_ref(),
+        }
+    }
+
+    /// Where the image is held once asked for, and the id it is asked for
+    /// by, if the Artist or Album names one.
+    fn image_mut(&mut self) -> (&mut Option<Cover>, Option<&CoverId>) {
+        match self {
+            Self::Artist(view) => (&mut view.picture, view.artist.picture.as_ref()),
+            Self::Album(view) => (&mut view.cover, view.album.cover.as_ref()),
+        }
+    }
+
+    fn card(&self) -> Card {
+        match self {
+            Self::Artist(view) => artist_card(&view.artist),
+            Self::Album(view) => album_card(&view.album),
+        }
+    }
+}
+
 struct ArtistView {
     artist: Artist,
     /// The Artist's Picture, once asked for.
@@ -294,6 +335,7 @@ impl SearchPopup {
             views: Vec::new(),
             cap_problem: None,
             preview: None,
+            moved_at: None,
             preview_shown: Cell::new(false),
             epoch: now,
         }
@@ -366,11 +408,10 @@ impl SearchPopup {
             };
             return match view_key {
                 ViewKey::Back => {
-                    let held = match self.views.pop() {
-                        Some(View::Artist(view)) => view.picture,
-                        Some(View::Album(view)) => view.cover,
-                        None => None,
-                    };
+                    let held = self
+                        .views
+                        .pop()
+                        .and_then(|mut view| view.image_mut().0.take());
                     // Back on the results, the opened entry is the selected
                     // one again: its image need not be fetched anew.
                     if self.views.is_empty() {
@@ -421,8 +462,8 @@ impl SearchPopup {
             },
             (Focus::Field, KeyCode::Tab) => self.focus = Focus::Results,
             (Focus::Results, KeyCode::Tab | KeyCode::Char('/')) => self.focus = Focus::Field,
-            (_, KeyCode::Down) | (Focus::Results, KeyCode::Char('j')) => self.select_next(),
-            (_, KeyCode::Up) | (Focus::Results, KeyCode::Char('k')) => self.select_previous(),
+            (_, KeyCode::Down) | (Focus::Results, KeyCode::Char('j')) => self.select_next(now),
+            (_, KeyCode::Up) | (Focus::Results, KeyCode::Char('k')) => self.select_previous(now),
             (Focus::Field, KeyCode::Char(character)) => {
                 self.query.push(character);
                 self.query_changed(now);
@@ -437,14 +478,18 @@ impl SearchPopup {
         KeyOutcome::Handled
     }
 
-    fn select_next(&mut self) {
+    fn select_next(&mut self, now: Instant) {
         if self.selected + 1 < self.result_count() {
             self.selected += 1;
+            self.moved_at = Some(now);
         }
     }
 
-    fn select_previous(&mut self) {
-        self.selected = self.selected.saturating_sub(1);
+    fn select_previous(&mut self, now: Instant) {
+        if self.selected > 0 {
+            self.selected -= 1;
+            self.moved_at = Some(now);
+        }
     }
 
     fn query_changed(&mut self, now: Instant) {
@@ -646,16 +691,22 @@ impl SearchPopup {
 
     /// The Cover or Picture the preview panel is to show and has not asked
     /// for yet, recorded as asked for: the opened view's, or the selected
-    /// result's. Only what can be seen is asked for, so that browsing does
-    /// not flood Deezer with image requests.
-    pub fn preview_cover_to_fetch(&mut self) -> Option<CoverId> {
+    /// result's, once the selection has rested on it. Only what can be seen
+    /// is asked for, so that browsing does not flood Deezer with image
+    /// requests.
+    pub fn preview_cover_to_fetch(&mut self, now: Instant) -> Option<CoverId> {
         if !self.open || !self.preview_shown.get() {
             return None;
         }
-        match self.views.last_mut() {
-            Some(View::Artist(view)) => return asked_for(&mut view.picture, &view.artist.picture),
-            Some(View::Album(view)) => return asked_for(&mut view.cover, &view.album.cover),
-            None => {}
+        if let Some(view) = self.views.last_mut() {
+            let (held, cover) = view.image_mut();
+            return asked_for(held, cover);
+        }
+        if self
+            .moved_at
+            .is_some_and(|moved_at| now < moved_at + SELECTION_REST)
+        {
+            return None;
         }
         let wanted = self
             .selected_entry()
@@ -677,10 +728,10 @@ impl SearchPopup {
         image: Option<&image::DynamicImage>,
         picker: &Picker,
     ) {
-        let in_views = self.views.iter_mut().filter_map(|view| match view {
-            View::Artist(view) => view.picture.as_mut(),
-            View::Album(view) => view.cover.as_mut(),
-        });
+        let in_views = self
+            .views
+            .iter_mut()
+            .filter_map(|view| view.image_mut().0.as_mut());
         for cover in in_views
             .chain(self.preview.as_mut())
             .filter(|cover| cover.id() == id)
@@ -733,15 +784,16 @@ impl SearchPopup {
         playing: Option<TrackId>,
         now: Instant,
     ) {
-        let [popup] = Layout::horizontal([Constraint::Percentage(70)])
-            .flex(Flex::Center)
-            .areas(area);
-        let [popup] = Layout::vertical([Constraint::Percentage(80)])
-            .flex(Flex::Center)
-            .areas(popup);
-        let inner = theme::render_panel(frame, popup, accent);
         let wide = area.width >= PREVIEW_MIN_WIDTH;
         self.preview_shown.set(wide);
+        let opened = self.views.last();
+        // Without the preview panel, the title row is all that is left to
+        // say what was opened.
+        let title = match opened.filter(|_| !wide) {
+            Some(view) => format!(" {} Search · {} ", icons::SEARCH, view.card().name),
+            None => format!(" {} Search ", icons::SEARCH),
+        };
+        let (popup, inner) = theme::render_popup(frame, area, title, accent);
         let (inner, preview) = if wide {
             let [list, _, preview] = Layout::horizontal([
                 Constraint::Fill(1),
@@ -753,43 +805,31 @@ impl SearchPopup {
         } else {
             (inner, None)
         };
-        frame.render_widget(
-            Span::styled(
-                format!(" {} Search ", icons::SEARCH),
-                theme::title(theme::DEFAULT_ACCENT),
-            ),
-            popup,
-        );
         if let Some(problem) = &self.cap_problem {
             frame.render_widget(
                 Span::styled(format!(" {problem} "), theme::dimmed()),
-                Rect {
-                    y: popup.bottom().saturating_sub(1),
-                    height: 1,
-                    ..popup
-                },
+                theme::bottom_row(popup),
             );
         }
-        let since = now.saturating_duration_since(self.epoch);
-        match self.views.last() {
-            Some(View::Artist(view)) => {
-                if let Some(preview) = preview {
-                    let card = artist_card(&view.artist);
-                    render_preview(frame, preview, view.picture.as_ref(), &card);
-                }
-                return view.render(frame, inner, accent, playing, since);
+        let rows = Rows::new(inner, accent, playing);
+        if let Some(view) = opened {
+            if let Some(preview) = preview {
+                render_preview(frame, preview, view.image(), &view.card());
             }
-            Some(View::Album(view)) => {
-                if let Some(preview) = preview {
-                    let card = album_card(&view.album);
-                    render_preview(frame, preview, view.cover.as_ref(), &card);
-                }
-                return view.render(frame, inner, accent, playing, since);
-            }
-            None => {}
+            let since = now.saturating_duration_since(self.epoch);
+            return match view {
+                View::Artist(view) => view.render(frame, inner, rows, since),
+                View::Album(view) => view.render(frame, inner, rows, since),
+            };
         }
         if let (Some(preview), Some(entry)) = (preview, self.selected_entry()) {
-            render_preview(frame, preview, self.preview.as_ref(), &entry.card());
+            // Until the selection rests, the image of an earlier one may
+            // still be held: the placeholder stands in rather than it.
+            let cover = self
+                .preview
+                .as_ref()
+                .filter(|cover| entry.cover() == Some(cover.id()));
+            render_preview(frame, preview, cover, &entry.card());
         }
 
         let [field, _, results] = Layout::vertical([
@@ -798,16 +838,16 @@ impl SearchPopup {
             Constraint::Fill(1),
         ])
         .areas(inner);
-        self.render_field(frame, field);
-        self.render_results(frame, results, Rows::new(results, accent, playing), now);
+        self.render_field(frame, field, accent);
+        self.render_results(frame, results, rows, now);
     }
 
-    fn render_field(&self, frame: &mut Frame, area: Rect) {
+    fn render_field(&self, frame: &mut Frame, area: Rect, accent: Color) {
         let prompt = format!(" {} ", icons::SEARCH);
         let width = prompt.chars().count() + self.query.chars().count();
         frame.render_widget(
             Line::from(vec![
-                Span::styled(prompt, theme::title(theme::DEFAULT_ACCENT)),
+                Span::styled(prompt, theme::title(accent)),
                 Span::raw(self.query.as_str()),
             ]),
             area,
@@ -839,24 +879,24 @@ impl SearchPopup {
             Results::Failed(message) => vec![failure(message.clone())],
             Results::Offline => vec![
                 notice(
-                    icons::OFFLINE,
+                    Some(icons::OFFLINE),
                     "Offline".to_owned(),
                     theme::title(theme::RED),
                 ),
                 notice(
-                    "",
+                    None,
                     "Results will appear once Deezer is reachable again".to_owned(),
                     theme::dimmed(),
                 ),
             ],
             Results::DailyLimitReached { until } => vec![
                 notice(
-                    icons::WARNING,
+                    Some(icons::WARNING),
                     "Daily search limit reached".to_owned(),
                     theme::title(theme::RED),
                 ),
                 notice(
-                    "",
+                    None,
                     format!(
                         "Next search available in {}",
                         format_wait(until.saturating_duration_since(now))
@@ -864,7 +904,7 @@ impl SearchPopup {
                     theme::dimmed(),
                 ),
                 notice(
-                    "",
+                    None,
                     format!(
                         "At most {DAILY_SEARCHES} searches a day, so that Deezer does not block odn"
                     ),
@@ -1043,17 +1083,8 @@ impl ArtistView {
         ViewKey::Outcome(KeyOutcome::Handled)
     }
 
-    /// The Artist's name and details, then their Top Tracks, then their
-    /// Albums.
-    fn render(
-        &self,
-        frame: &mut Frame,
-        list_area: Rect,
-        accent: Color,
-        playing: Option<TrackId>,
-        since: Duration,
-    ) {
-        let rows = Rows::new(list_area, accent, playing);
+    /// The Artist's Top Tracks, then their Albums.
+    fn render(&self, frame: &mut Frame, list_area: Rect, rows: Rows, since: Duration) {
         let mut list = SectionList::new(self.selected, rows, &self.artist.name, since);
         list.section("Top Tracks", &self.top_tracks, track_card);
         list.section("Albums", &self.albums, album_card);
@@ -1098,29 +1129,16 @@ impl AlbumView {
         ViewKey::Outcome(KeyOutcome::Handled)
     }
 
-    /// The Album's name and details, then its Tracks in order.
-    fn render(
-        &self,
-        frame: &mut Frame,
-        list_area: Rect,
-        accent: Color,
-        playing: Option<TrackId>,
-        since: Duration,
-    ) {
+    /// The Album's Tracks in order.
+    fn render(&self, frame: &mut Frame, list_area: Rect, rows: Rows, since: Duration) {
         // Numbered by their place on the Album, which a card cannot know.
-        let cards = match &self.tracks {
-            Pending::Due(due) => Pending::Due(*due),
-            Pending::Sent => Pending::Sent,
-            Pending::Loaded(tracks) => Pending::Loaded(
-                tracks
-                    .iter()
-                    .enumerate()
-                    .map(|(index, track)| album_track_card(index + 1, track))
-                    .collect::<Vec<_>>(),
-            ),
-            Pending::Failed(message) => Pending::Failed(message.clone()),
-        };
-        let rows = Rows::new(list_area, accent, playing);
+        let cards = self.tracks.map(|tracks| {
+            tracks
+                .iter()
+                .enumerate()
+                .map(|(index, track)| album_track_card(index + 1, track))
+                .collect::<Vec<_>>()
+        });
         let mut list = SectionList::new(self.selected, rows, &self.album.title, since);
         list.section("Tracks", &cards, Card::clone);
         list.render(frame, list_area);
@@ -1174,12 +1192,12 @@ fn take_matching(preview: &mut Option<Cover>, id: Option<&CoverId>) -> Option<Co
 
 /// The id of `cover` to ask for, recorded in `held` as asked for, unless
 /// it already was.
-fn asked_for(held: &mut Option<Cover>, cover: &Option<CoverId>) -> Option<CoverId> {
+fn asked_for(held: &mut Option<Cover>, cover: Option<&CoverId>) -> Option<CoverId> {
     if held.is_some() {
         return None;
     }
-    *held = cover.clone().map(Cover::loading);
-    cover.clone()
+    *held = cover.cloned().map(Cover::loading);
+    cover.cloned()
 }
 
 /// `lines`, scrolled just enough for the line before `selection_end` to
@@ -1197,7 +1215,11 @@ fn heading(name: &'static str) -> Line<'static> {
 }
 
 fn empty_section(kind: &str, searched: &str) -> Line<'static> {
-    notice("", format!("No {kind} match “{searched}”"), theme::dimmed())
+    notice(
+        None,
+        format!("No {kind} match “{searched}”"),
+        theme::dimmed(),
+    )
 }
 
 /// The warning in red in the icon slot, the reason muted beside it.
@@ -1212,8 +1234,8 @@ fn failure(message: String) -> Line<'static> {
 
 /// A line of a list that is not a card, aligned with the cards' names so
 /// that it reads as part of the list; `icon` sits in their icon slot.
-fn notice(icon: &'static str, text: String, style: Style) -> Line<'static> {
-    let icon = if icon.is_empty() { " " } else { icon };
+pub(super) fn notice(icon: Option<&'static str>, text: String, style: Style) -> Line<'static> {
+    let icon = icon.unwrap_or(" ");
     Line::from(vec![
         Span::raw(CARD_MARGIN),
         Span::styled(icon, style),
@@ -1387,8 +1409,24 @@ const PLACEHOLDER_WIDTHS: [(usize, usize); 4] = [(24, 36), (18, 30), (28, 34), (
 const PLACEHOLDERS: usize = 3;
 
 /// Columns the shimmer sweeps: up to the end of the widest placeholder.
-const SHIMMER_SPAN: usize = CARD_MARGIN.len() + 2 + 36;
+const SHIMMER_SPAN: usize = CARD_MARGIN.len() + 2 + widest_placeholder();
 const SHIMMER_WIDTH: usize = 8;
+
+const fn widest_placeholder() -> usize {
+    let mut widest = 0;
+    let mut index = 0;
+    while index < PLACEHOLDER_WIDTHS.len() {
+        let (name, details) = PLACEHOLDER_WIDTHS[index];
+        if name > widest {
+            widest = name;
+        }
+        if details > widest {
+            widest = details;
+        }
+        index += 1;
+    }
+    widest
+}
 const SHIMMER_PERIOD: Duration = Duration::from_secs(1);
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
