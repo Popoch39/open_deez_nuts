@@ -26,8 +26,8 @@ impl ImageCdn {
         cover: &CoverId,
     ) -> impl Future<Output = Result<Vec<u8>, Error>> + Send + 'static {
         let request = self.http.get(format!(
-            "{}/images/cover/{}/{COVER_SIZE}",
-            self.base_url, cover.0
+            "{}/images/{}/{}/{COVER_SIZE}",
+            self.base_url, cover.folder, cover.name
         ));
         async move {
             let response = request.send().await?.error_for_status()?;

@@ -8,10 +8,12 @@ use ratatui::layout::{Constraint, Flex, Layout, Position, Rect};
 use ratatui::style::Color;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
+use ratatui_image::picker::Picker;
 
+use super::cover::{self, Cover};
 use super::footer::{self, KeyHint};
 use super::{icons, theme};
-use crate::deezer::{self, Album, Artist, Track};
+use crate::deezer::{self, Album, Artist, CoverId, Track};
 
 /// How long typing must pause before the query is sent, so that a word
 /// typed quickly costs one request instead of one per letter.
@@ -134,6 +136,8 @@ enum View {
 
 struct ArtistView {
     artist: Artist,
+    /// The Artist's picture, once asked for.
+    picture: Option<Cover>,
     top_tracks: Pending<Vec<Track>>,
     albums: Pending<Vec<Album>>,
     /// Index of the selected entry: Top Tracks first, then Albums.
@@ -142,6 +146,8 @@ struct ArtistView {
 
 struct AlbumView {
     album: Album,
+    /// The Album's Cover, once asked for.
+    cover: Option<Cover>,
     tracks: Pending<Vec<Track>>,
     selected: usize,
 }
@@ -259,6 +265,7 @@ impl SearchPopup {
                 Some(Entry::Artist(artist)) => {
                     self.views.push(View::Artist(ArtistView {
                         artist: artist.clone(),
+                        picture: None,
                         top_tracks: Pending::Due(Some(now)),
                         albums: Pending::Due(Some(now)),
                         selected: 0,
@@ -551,6 +558,44 @@ impl SearchPopup {
         }
     }
 
+    /// The image for the header of the view on top, if it is to be asked
+    /// for now. Only opened views have one: result rows carry no image.
+    pub fn due_header_image(&self) -> Option<&CoverId> {
+        match self.views.last()? {
+            View::Artist(view) if view.picture.is_none() => view.artist.picture.as_ref(),
+            View::Album(view) if view.cover.is_none() => view.album.cover.as_ref(),
+            View::Artist(_) | View::Album(_) => None,
+        }
+    }
+
+    /// Records that the due header image was asked for.
+    pub fn header_image_sent(&mut self) {
+        match self.views.last_mut() {
+            Some(View::Artist(view)) => {
+                view.picture = view.artist.picture.clone().map(Cover::loading)
+            }
+            Some(View::Album(view)) => view.cover = view.album.cover.clone().map(Cover::loading),
+            None => {}
+        }
+    }
+
+    /// Hands image `id` to the opened views waiting for it; `None` when it
+    /// could not be had.
+    pub fn header_image_arrived(
+        &mut self,
+        id: &CoverId,
+        image: Option<&image::DynamicImage>,
+        picker: &Picker,
+    ) {
+        let held = self.views.iter_mut().filter_map(|view| match view {
+            View::Artist(view) => view.picture.as_mut(),
+            View::Album(view) => view.cover.as_mut(),
+        });
+        for cover in held.filter(|cover| cover.id() == id) {
+            cover.arrived(image.cloned(), picker);
+        }
+    }
+
     /// Dims Track `track_id` in the results and in the opened Album, now
     /// that it is known not to play.
     pub fn mark_unplayable(&mut self, track_id: u64) {
@@ -813,13 +858,17 @@ impl ArtistView {
     /// Albums.
     fn render(&self, frame: &mut Frame, area: Rect, accent: Color) {
         let [header, _, list_area] = Layout::vertical([
-            Constraint::Length(CARD_HEIGHT),
+            Constraint::Length(HEADER_HEIGHT),
             Constraint::Length(1),
             Constraint::Fill(1),
         ])
         .areas(area);
-        let [name, details] = artist_card(&self.artist, None);
-        frame.render_widget(Paragraph::new(vec![name, details]), header);
+        render_header(
+            frame,
+            header,
+            self.picture.as_ref(),
+            artist_card(&self.artist, None),
+        );
         let mut list = SectionList::new(self.selected, accent, &self.artist.name);
         list.section("Top Tracks", &self.top_tracks, track_card);
         list.section("Albums", &self.albums, album_card);
@@ -831,6 +880,7 @@ impl AlbumView {
     fn new(album: Album, now: Instant) -> Self {
         Self {
             album,
+            cover: None,
             tracks: Pending::Due(Some(now)),
             selected: 0,
         }
@@ -865,13 +915,17 @@ impl AlbumView {
     /// The Album's name and details, then its Tracks in order.
     fn render(&self, frame: &mut Frame, area: Rect, accent: Color) {
         let [header, _, list] = Layout::vertical([
-            Constraint::Length(CARD_HEIGHT),
+            Constraint::Length(HEADER_HEIGHT),
             Constraint::Length(1),
             Constraint::Fill(1),
         ])
         .areas(area);
-        let [name, details] = album_card(&self.album, None);
-        frame.render_widget(Paragraph::new(vec![name, details]), header);
+        render_header(
+            frame,
+            header,
+            self.cover.as_ref(),
+            album_card(&self.album, None),
+        );
         let lines = match &self.tracks {
             Pending::Due(_) | Pending::Sent => SKELETON_WIDTHS
                 .iter()
@@ -900,6 +954,31 @@ impl AlbumView {
         };
         frame.render_widget(Paragraph::new(lines), list);
     }
+}
+
+/// Rows of an opened Artist's or Album's header: enough for the image to
+/// be recognised while leaving most of the popup to the list below.
+const HEADER_HEIGHT: u16 = 6;
+
+/// The image, or its placeholder, then the card beside it.
+fn render_header(
+    frame: &mut Frame,
+    area: Rect,
+    image: Option<&Cover>,
+    [name, details]: [Line<'static>; 2],
+) {
+    // Terminal cells are about twice as tall as wide: this keeps it square.
+    let [image_area, _, card_area] = Layout::horizontal([
+        Constraint::Length(HEADER_HEIGHT * 2),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+    ])
+    .areas(area);
+    cover::render(frame, image_area, image);
+    let [card_area] = Layout::vertical([Constraint::Length(CARD_HEIGHT)])
+        .flex(Flex::Center)
+        .areas(card_area);
+    frame.render_widget(Paragraph::new(vec![name, details]), card_area);
 }
 
 /// `lines`, scrolled just enough for the line before `selection_end` to

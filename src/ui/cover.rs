@@ -16,7 +16,7 @@ use ratatui_image::{Resize, StatefulImage};
 use super::{accent_of, icons, theme};
 use crate::deezer::CoverId;
 
-/// The Cover of the current Track's Album, held in memory only.
+/// A Cover, or an Artist's picture drawn as one, held in memory only.
 pub struct Cover {
     id: CoverId,
     image: Image,

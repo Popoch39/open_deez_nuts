@@ -17,14 +17,14 @@ pub(crate) const BLUE: [u8; 3] = [20, 60, 210];
 /// The Cover named by the recorded Mix for its first Track, Aerodynamic.
 pub(crate) const AERODYNAMIC_PICTURE: &str = "5718f7c81c27e0b2417e2a4c45224f8a";
 /// What stands in for a Cover there is none of to show.
-const PLACEHOLDER: &str = "\u{f0025}";
+pub(crate) const PLACEHOLDER: &str = "\u{f0025}";
 /// More cells than any text on the playback screen paints, fewer than the
 /// Cover covers at the default size.
 const DRAWN: usize = 100;
 
 /// Where a Cover is fetched from, as the public API's `cover_big` URLs
 /// name it.
-fn cover_target(picture: &str) -> String {
+pub(crate) fn cover_target(picture: &str) -> String {
     format!("/images/cover/{picture}/500x500-000000-80-0-0.jpg")
 }
 
@@ -65,7 +65,7 @@ pub(crate) fn serve_cover(harness: &Harness, picture: &str, color: [u8; 3]) {
 }
 
 /// Cells of the screen painted in `color`.
-fn cells_of(harness: &Harness, [red, green, blue]: [u8; 3]) -> usize {
+pub(crate) fn cells_of(harness: &Harness, [red, green, blue]: [u8; 3]) -> usize {
     let color = Color::Rgb(red, green, blue);
     let (width, height) = harness.size();
     (0..height)

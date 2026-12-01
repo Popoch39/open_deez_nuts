@@ -68,19 +68,38 @@ pub struct Track {
     pub cover: Option<CoverId>,
 }
 
-/// How Deezer names a Cover on its image CDN, the same for every size.
+/// How Deezer names a Cover on its image CDN, the same for every size. An
+/// Artist's picture is named the same way and drawn as a Cover is.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct CoverId(String);
+pub struct CoverId {
+    /// The CDN folder the image is in: Covers and Artist pictures each have
+    /// their own.
+    folder: &'static str,
+    name: String,
+}
 
 impl CoverId {
-    /// `None` unless `text` can stand in a URL path as it is: Deezer names
-    /// Covers with hexadecimal digests, and sends an empty name for none.
+    /// The Cover named `text`, or `None` unless `text` can stand in a URL
+    /// path as it is: Deezer names Covers with hexadecimal digests, and
+    /// sends an empty name for none.
     pub fn new(text: &str) -> Option<Self> {
+        Self::in_folder("cover", text)
+    }
+
+    /// The Artist picture named `text`, under the same conditions.
+    pub fn of_artist(text: &str) -> Option<Self> {
+        Self::in_folder("artist", text)
+    }
+
+    fn in_folder(folder: &'static str, text: &str) -> Option<Self> {
         (!text.is_empty()
             && text
                 .chars()
                 .all(|character| character.is_ascii_alphanumeric()))
-        .then(|| Self(text.to_owned()))
+        .then(|| Self {
+            folder,
+            name: text.to_owned(),
+        })
     }
 }
 
@@ -93,6 +112,8 @@ pub struct Album {
     pub track_count: Option<u32>,
     /// The year of release, when it was listed with it.
     pub year: Option<u16>,
+    /// Its Cover, when Deezer names one.
+    pub cover: Option<CoverId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +121,8 @@ pub struct Artist {
     pub id: u64,
     pub name: String,
     pub album_count: u32,
+    /// Their picture, when Deezer has one.
+    pub picture: Option<CoverId>,
 }
 
 #[derive(Debug)]

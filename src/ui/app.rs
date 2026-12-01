@@ -610,6 +610,7 @@ impl App {
         self.start_due_prefetch(now);
         self.start_due_listens(now);
         self.follow_cover();
+        self.start_due_header_image();
         if let Some(query) = self.search.due_search(now) {
             if let Some(retry_at) = self.offline_until(now) {
                 self.search.search_offline(retry_at);
@@ -759,9 +760,28 @@ impl App {
     }
 
     fn cover_arrived(&mut self, id: &CoverId, image: Option<image::DynamicImage>) {
+        self.search
+            .header_image_arrived(id, image.as_ref(), &self.services.picker);
         if let Some(cover) = self.cover.as_mut().filter(|cover| cover.id() == id) {
             cover.arrived(image, &self.services.picker);
         }
+    }
+
+    /// Fetches the image of the opened Artist or Album header, if one is
+    /// due. Like the playing Track's Cover, it is not rate-limited.
+    fn start_due_header_image(&mut self) {
+        let Some(id) = self.search.due_header_image().cloned() else {
+            return;
+        };
+        let request = self.services.deezer.cover(&id);
+        self.search.header_image_sent();
+        self.spawn(async move {
+            let image = request
+                .await
+                .ok()
+                .and_then(|bytes| image::load_from_memory(&bytes).ok());
+            Completion::Cover(id, image)
+        });
     }
 
     fn search_finished(&mut self, search: SearchId, result: Result<Vec<Track>, deezer::Error>) {

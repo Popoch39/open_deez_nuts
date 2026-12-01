@@ -215,6 +215,7 @@ struct AlbumSummaryRecord {
     title: String,
     nb_tracks: u32,
     artist: ArtistRecord,
+    md5_image: Option<String>,
 }
 
 impl AlbumSummaryRecord {
@@ -225,6 +226,7 @@ impl AlbumSummaryRecord {
             artist: self.artist.name,
             track_count: Some(self.nb_tracks),
             year: None,
+            cover: self.md5_image.as_deref().and_then(CoverId::new),
         }
     }
 }
@@ -234,6 +236,8 @@ struct ArtistSummaryRecord {
     id: u64,
     name: String,
     nb_album: u32,
+    /// The URL of the picture: the public API does not name it on its own.
+    picture_big: Option<String>,
 }
 
 impl ArtistSummaryRecord {
@@ -242,6 +246,7 @@ impl ArtistSummaryRecord {
             id: self.id,
             name: self.name,
             album_count: self.nb_album,
+            picture: self.picture_big.as_deref().and_then(artist_picture),
         }
     }
 }
@@ -253,6 +258,7 @@ struct ArtistAlbumRecord {
     title: String,
     /// `YYYY-MM-DD`.
     release_date: Option<String>,
+    md5_image: Option<String>,
 }
 
 impl ArtistAlbumRecord {
@@ -265,8 +271,18 @@ impl ArtistAlbumRecord {
             year: self
                 .release_date
                 .and_then(|date| date.get(..4)?.parse().ok()),
+            cover: self.md5_image.as_deref().and_then(CoverId::new),
         }
     }
+}
+
+/// The picture named in `url`, a CDN URL like
+/// `.../images/artist/<name>/500x500-000000-80-0-0.jpg`. An Artist without
+/// a picture has an empty name there.
+fn artist_picture(url: &str) -> Option<CoverId> {
+    let (_, after) = url.split_once("/images/artist/")?;
+    let (name, _) = after.split_once('/')?;
+    CoverId::of_artist(name)
 }
 
 /// An Album with its Tracks, or the public API's `error` object.
