@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use super::{Album, Artist, CoverId, Error, Track};
+use super::{Album, AlbumId, Artist, ArtistId, CoverId, Error, Track, TrackId};
 
 /// How many Top Tracks an Artist is shown with, and plays when started.
 const TOP_TRACKS: u32 = 10;
@@ -80,7 +80,7 @@ impl PublicApi {
     /// The Top Tracks of Artist `artist_id`, most popular first.
     pub fn top_tracks(
         &self,
-        artist_id: u64,
+        artist_id: ArtistId,
     ) -> impl Future<Output = Result<Vec<Track>, Error>> + Send + 'static {
         let request = self
             .http
@@ -121,7 +121,7 @@ impl PublicApi {
     /// The Tracks of Album `album_id`, in the Album's order.
     pub fn album_tracks(
         &self,
-        album_id: u64,
+        album_id: AlbumId,
     ) -> impl Future<Output = Result<Vec<Track>, Error>> + Send + 'static {
         let request = self.http.get(format!("{}/album/{album_id}", self.base_url));
         async move {
@@ -195,7 +195,7 @@ struct AlbumRecord {
 impl TrackRecord {
     fn into_track(self) -> Track {
         Track {
-            id: self.id,
+            id: TrackId(self.id),
             title: self.title,
             artist: self.artist.name,
             album: self.album.title,
@@ -219,7 +219,7 @@ struct AlbumSummaryRecord {
 impl AlbumSummaryRecord {
     fn into_album(self) -> Album {
         Album {
-            id: self.id,
+            id: AlbumId(self.id),
             title: self.title,
             artist: self.artist.name,
             track_count: Some(self.nb_tracks),
@@ -241,7 +241,7 @@ struct ArtistSummaryRecord {
 impl ArtistSummaryRecord {
     fn into_artist(self) -> Artist {
         Artist {
-            id: self.id,
+            id: ArtistId(self.id),
             name: self.name,
             album_count: self.nb_album,
             picture: self.picture_big.as_deref().and_then(artist_picture),
@@ -262,7 +262,7 @@ struct ArtistAlbumRecord {
 impl ArtistAlbumRecord {
     fn into_album(self, artist: &str) -> Album {
         Album {
-            id: self.id,
+            id: AlbumId(self.id),
             title: self.title,
             artist: artist.to_owned(),
             track_count: None,

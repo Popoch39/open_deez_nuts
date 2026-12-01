@@ -6,7 +6,7 @@ use cbc::cipher::block_padding::NoPadding;
 use cbc::cipher::{BlockModeDecrypt, KeyIvInit};
 use md5::{Digest, Md5};
 
-use super::StreamKey;
+use super::{StreamKey, TrackId};
 
 /// The stream is cut into chunks of this size.
 const CHUNK: usize = 2048;
@@ -16,7 +16,7 @@ const ENCRYPTED_EVERY: usize = 3;
 const IV: [u8; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 
 /// Decrypts the media stream of Track `track_id`, in place.
-pub fn decrypt_stream(track_id: u64, key: &StreamKey, mut stream: Vec<u8>) -> Vec<u8> {
+pub fn decrypt_stream(track_id: TrackId, key: &StreamKey, mut stream: Vec<u8>) -> Vec<u8> {
     let track_key = track_key(track_id, key);
     for (index, chunk) in stream.chunks_mut(CHUNK).enumerate() {
         // A trailing partial chunk is never encrypted, whatever its index.
@@ -32,7 +32,7 @@ pub fn decrypt_stream(track_id: u64, key: &StreamKey, mut stream: Vec<u8>) -> Ve
 
 /// Each Track has its own key: the hex MD5 of its id, folded in half and
 /// mixed with the stream key.
-fn track_key(track_id: u64, key: &StreamKey) -> [u8; 16] {
+fn track_key(track_id: TrackId, key: &StreamKey) -> [u8; 16] {
     let digest = Md5::digest(track_id.to_string().as_bytes());
     let hex: Vec<u8> = digest
         .iter()

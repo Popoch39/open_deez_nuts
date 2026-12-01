@@ -53,9 +53,45 @@ impl Endpoints {
     }
 }
 
+/// Deezer's id of a Track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TrackId(u64);
+
+/// Deezer's id of an Album.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AlbumId(u64);
+
+/// Deezer's id of an Artist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ArtistId(u64);
+
+impl TrackId {
+    pub const fn new(id: u64) -> Self {
+        Self(id)
+    }
+}
+
+impl fmt::Display for TrackId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+impl fmt::Display for AlbumId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+impl fmt::Display for ArtistId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Track {
-    pub id: u64,
+    pub id: TrackId,
     pub title: String,
     pub artist: String,
     pub album: String,
@@ -113,7 +149,7 @@ impl CoverId {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Album {
-    pub id: u64,
+    pub id: AlbumId,
     pub title: String,
     pub artist: String,
     /// Unknown when the Album is listed for its Artist.
@@ -126,7 +162,7 @@ pub struct Album {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Artist {
-    pub id: u64,
+    pub id: ArtistId,
     pub name: String,
     pub album_count: u32,
     /// Their Picture, when Deezer has one.
@@ -275,7 +311,7 @@ pub struct LoadedTrack {
 /// (ADR 0002).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listen {
-    pub track_id: u64,
+    pub track_id: TrackId,
     pub quality: Quality,
     pub context: ListenContext,
     /// When the Track started playing.
@@ -285,7 +321,7 @@ pub struct Listen {
     pub pauses: u32,
     pub seeks: u32,
     /// The Track that took over, when another one did.
-    pub next_track_id: Option<u64>,
+    pub next_track_id: Option<TrackId>,
     /// What came with the Track, when it came in a Mix.
     pub mix_payload: Option<MixPayload>,
 }
@@ -296,11 +332,11 @@ pub enum ListenContext {
     /// From the results of this search.
     Search { query: String },
     /// From the Tracks of Album `album_id`.
-    Album { album_id: u64 },
+    Album { album_id: AlbumId },
     /// From the Top Tracks of Artist `artist_id`.
-    TopTracks { artist_id: u64 },
+    TopTracks { artist_id: ArtistId },
     /// From a Mix seeded by Track `seed_id`.
-    Mix { seed_id: u64 },
+    Mix { seed_id: TrackId },
 }
 
 /// Why a Listen could not be reported.
@@ -456,7 +492,7 @@ impl Deezer {
     /// The Top Tracks of Artist `artist_id`, most popular first.
     pub fn top_tracks(
         &self,
-        artist_id: u64,
+        artist_id: ArtistId,
     ) -> Result<impl Future<Output = Result<Vec<Track>, Error>> + Send + 'static, RateLimited> {
         self.take_catalogue_slot()?;
         Ok(self.public_api.top_tracks(artist_id))
@@ -474,7 +510,7 @@ impl Deezer {
     /// The Tracks of Album `album_id`, in order.
     pub fn album_tracks(
         &self,
-        album_id: u64,
+        album_id: AlbumId,
     ) -> Result<impl Future<Output = Result<Vec<Track>, Error>> + Send + 'static, RateLimited> {
         self.take_catalogue_slot()?;
         Ok(self.public_api.album_tracks(album_id))
@@ -505,7 +541,7 @@ impl Deezer {
     pub fn load_track(
         &self,
         session: &Session,
-        track_id: u64,
+        track_id: TrackId,
     ) -> Result<impl Future<Output = Result<LoadedTrack, LoadError>> + Send + 'static, RateLimited>
     {
         // The track data and the media URL, plus the web player while the
@@ -547,7 +583,7 @@ impl Deezer {
     pub fn mix(
         &self,
         session: &Session,
-        seed_id: u64,
+        seed_id: TrackId,
     ) -> Result<impl Future<Output = Result<Vec<Track>, LoadError>> + Send + 'static, RateLimited>
     {
         self.take_request_slots(1)?;

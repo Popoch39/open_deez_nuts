@@ -13,7 +13,7 @@ use ratatui_image::picker::Picker;
 use super::cover::{self, Cover};
 use super::footer::{self, KeyHint};
 use super::{icons, theme};
-use crate::deezer::{self, Album, Artist, CoverId, Track};
+use crate::deezer::{self, Album, AlbumId, Artist, ArtistId, CoverId, Track, TrackId};
 
 /// How long typing must pause before the query is sent, so that a word
 /// typed quickly costs one request instead of one per letter.
@@ -62,14 +62,14 @@ pub enum KeyOutcome {
     /// The Listener chose to play Album `tracks` from the one at `start`;
     /// the popup has closed.
     PlayAlbum {
-        album_id: u64,
+        album_id: AlbumId,
         tracks: Vec<Track>,
         start: usize,
     },
     /// The Listener chose to play Artist `artist_id`'s Top Tracks from the
     /// one at `start`; the popup has closed.
     PlayTopTracks {
-        artist_id: u64,
+        artist_id: ArtistId,
         tracks: Vec<Track>,
         start: usize,
     },
@@ -451,7 +451,7 @@ impl SearchPopup {
     }
 
     /// The opened Artist whose Top Tracks are to be asked for now, if any.
-    pub fn due_top_tracks(&self, now: Instant) -> Option<u64> {
+    pub fn due_top_tracks(&self, now: Instant) -> Option<ArtistId> {
         let view = self.artist_view()?;
         view.top_tracks.is_due(now).then_some(view.artist.id)
     }
@@ -475,7 +475,7 @@ impl SearchPopup {
     /// open and waiting for them.
     pub fn receive_top_tracks(
         &mut self,
-        artist_id: u64,
+        artist_id: ArtistId,
         result: Result<Vec<Track>, deezer::Error>,
     ) {
         if let Some(view) = self.artist_view_mut()
@@ -510,7 +510,7 @@ impl SearchPopup {
     /// and waiting for them.
     pub fn receive_artist_albums(
         &mut self,
-        artist_id: u64,
+        artist_id: ArtistId,
         result: Result<Vec<Album>, deezer::Error>,
     ) {
         if let Some(view) = self.artist_view_mut()
@@ -529,7 +529,7 @@ impl SearchPopup {
     }
 
     /// The opened Album whose Tracks are to be asked for now, if any.
-    pub fn due_album(&self, now: Instant) -> Option<u64> {
+    pub fn due_album(&self, now: Instant) -> Option<AlbumId> {
         let Some(View::Album(view)) = self.views.last() else {
             return None;
         };
@@ -552,7 +552,7 @@ impl SearchPopup {
 
     /// Shows the Tracks of Album `album_id`, if it is still the one open
     /// and waiting for them.
-    pub fn receive_album(&mut self, album_id: u64, result: Result<Vec<Track>, deezer::Error>) {
+    pub fn receive_album(&mut self, album_id: AlbumId, result: Result<Vec<Track>, deezer::Error>) {
         if let Some(view) = self.album_view_mut()
             && view.album.id == album_id
         {
@@ -601,7 +601,7 @@ impl SearchPopup {
 
     /// Dims Track `track_id` in the results and in the opened Album, now
     /// that it is known not to play.
-    pub fn mark_unplayable(&mut self, track_id: u64) {
+    pub fn mark_unplayable(&mut self, track_id: TrackId) {
         let in_results = match &mut self.results {
             Results::Loaded { tracks, .. } => tracks.as_mut_slice(),
             _ => &mut [],

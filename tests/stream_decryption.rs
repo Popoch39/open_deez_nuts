@@ -10,7 +10,7 @@
 
 use std::path::PathBuf;
 
-use odn::deezer::{KeyFingerprint, StreamKey, decrypt_stream};
+use odn::deezer::{KeyFingerprint, StreamKey, TrackId, decrypt_stream};
 
 const TEST_KEY: &[u8] = b"odn-test-key-016";
 /// SHA-256 of `TEST_KEY`.
@@ -43,7 +43,7 @@ fn encrypted() -> Vec<u8> {
 #[test]
 fn a_stream_encrypted_with_the_test_key_decrypts_to_the_original_bytes() {
     assert_eq!(
-        decrypt_stream(TRACK_ID, &test_key(), encrypted()),
+        decrypt_stream(TrackId::new(TRACK_ID), &test_key(), encrypted()),
         plaintext()
     );
 }
@@ -62,12 +62,15 @@ fn only_every_third_full_chunk_is_encrypted() {
 fn a_trailing_partial_chunk_is_left_as_it_is_even_at_an_encrypted_position() {
     let short: Vec<u8> = plaintext()[..1000].to_vec();
 
-    assert_eq!(decrypt_stream(TRACK_ID, &test_key(), short.clone()), short);
+    assert_eq!(
+        decrypt_stream(TrackId::new(TRACK_ID), &test_key(), short.clone()),
+        short
+    );
 }
 
 #[test]
 fn each_track_has_its_own_key() {
-    let decrypted = decrypt_stream(TRACK_ID + 1, &test_key(), encrypted());
+    let decrypted = decrypt_stream(TrackId::new(TRACK_ID + 1), &test_key(), encrypted());
 
     assert_ne!(decrypted[..2048], plaintext()[..2048]);
 }

@@ -20,8 +20,9 @@ use super::{footer, theme};
 use crate::arl_store::ArlStore;
 use crate::clock::Clock;
 use crate::deezer::{
-    self, Album, Arl, Artist, ConfiguredKey, CoverId, Deezer, KeyError, Listen, ListenContext,
-    LoadError, LoadedTrack, Quality, ReportError, Session, SignInError, Track,
+    self, Album, AlbumId, Arl, Artist, ArtistId, ConfiguredKey, CoverId, Deezer, KeyError, Listen,
+    ListenContext, LoadError, LoadedTrack, Quality, ReportError, Session, SignInError, Track,
+    TrackId,
 };
 use crate::player::{PlayError, Player, Volume};
 use crate::queue::Queue;
@@ -53,9 +54,9 @@ enum Completion {
     Search(SearchId, Result<Vec<Track>, deezer::Error>),
     ArtistSearch(SearchId, Result<Vec<Artist>, deezer::Error>),
     AlbumSearch(SearchId, Result<Vec<Album>, deezer::Error>),
-    TopTracks(u64, Result<Vec<Track>, deezer::Error>),
-    ArtistAlbums(u64, Result<Vec<Album>, deezer::Error>),
-    AlbumTracks(u64, Result<Vec<Track>, deezer::Error>),
+    TopTracks(ArtistId, Result<Vec<Track>, deezer::Error>),
+    ArtistAlbums(ArtistId, Result<Vec<Album>, deezer::Error>),
+    AlbumTracks(AlbumId, Result<Vec<Track>, deezer::Error>),
     SignIn(Result<Session, SignInError>),
     Renewal(Result<Session, SignInError>),
     TrackLoaded(LoadId, Result<LoadedTrack, LoadError>),
@@ -231,7 +232,7 @@ pub struct App {
     notice: Option<Notice>,
     /// Tracks that failed to play this session, dimmed wherever they are
     /// listed again.
-    unplayable: HashSet<u64>,
+    unplayable: HashSet<TrackId>,
     /// Unplayable Tracks met since a Track last started playing.
     unplayable_in_a_row: usize,
     /// The Tracks played before the current one, oldest first, whatever
@@ -1344,7 +1345,7 @@ impl App {
     /// Queues the Listen of the current Track if it has stopped playing,
     /// as the web player reports a Listen when its Track is over for it,
     /// naming the Track that takes over if one does.
-    fn listen_ended(&mut self, next_track_id: Option<u64>) {
+    fn listen_ended(&mut self, next_track_id: Option<TrackId>) {
         let Some(heard) = self.services.player.take_heard() else {
             return;
         };

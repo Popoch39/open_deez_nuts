@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Arl, CoverId, Error, Listen, ListenContext, LoadError, MixPayload, ReportError, Session,
-    SignInError, Track,
+    SignInError, Track, TrackId,
 };
 
 pub struct PrivateApi {
@@ -55,13 +55,13 @@ impl PrivateApi {
     pub fn track_token(
         &self,
         session: &Session,
-        track_id: u64,
+        track_id: TrackId,
     ) -> impl Future<Output = Result<String, LoadError>> + Send + 'static {
         let request = self
             .gateway("song.getListData", &session.api_token)
             .header(COOKIE, session.cookie())
             .json(&ListDataRequest {
-                sng_ids: [track_id],
+                sng_ids: [track_id.0],
             });
         async move {
             let response: GatewayReply<ListData> =
@@ -113,7 +113,7 @@ impl PrivateApi {
     pub fn mix(
         &self,
         session: &Session,
-        seed_id: u64,
+        seed_id: TrackId,
     ) -> impl Future<Output = Result<Vec<Track>, LoadError>> + Send + 'static {
         let request = self
             .gateway("song.getSearchTrackMix", &session.api_token)
@@ -281,7 +281,7 @@ struct ListenMedia {
 }
 
 impl ListenMedia {
-    fn track(id: u64, format: Option<&'static str>) -> Self {
+    fn track(id: TrackId, format: Option<&'static str>) -> Self {
         Self {
             id: id.to_string(),
             kind: "song",
@@ -426,7 +426,7 @@ impl TrackData {
             return Err(changed());
         };
         Ok(Track {
-            id: id.parse().map_err(|_| changed())?,
+            id: TrackId(id.parse().map_err(|_| changed())?),
             title,
             artist,
             album,

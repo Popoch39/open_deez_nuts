@@ -3,7 +3,7 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use crate::deezer::Track;
+use crate::deezer::{Track, TrackId};
 
 /// Fewer upcoming Tracks than this left in a Mix and it is extended, so
 /// that it never runs dry.
@@ -29,9 +29,9 @@ pub struct Queue {
     upcoming: VecDeque<Track>,
     /// Every Track that has been in this Queue, so that extending a Mix
     /// does not bring back what was already heard or is still to come.
-    seen: HashSet<u64>,
+    seen: HashSet<TrackId>,
     /// The Tracks a Mix brought.
-    from_mix: HashSet<u64>,
+    from_mix: HashSet<TrackId>,
 }
 
 impl Queue {
@@ -94,7 +94,7 @@ impl Queue {
 
     /// The Track that comes before Track `track_id` in the source's own
     /// order, when the source has one.
-    pub fn preceding(&self, track_id: u64) -> Option<&Track> {
+    pub fn preceding(&self, track_id: TrackId) -> Option<&Track> {
         let (Source::Album { tracks } | Source::TopTracks { tracks }) = &self.source else {
             return None;
         };
@@ -103,7 +103,7 @@ impl Queue {
     }
 
     /// The seed of the Mix that brought Track `track_id`, if a Mix did.
-    pub fn mix_seed_of(&self, track_id: u64) -> Option<&Track> {
+    pub fn mix_seed_of(&self, track_id: TrackId) -> Option<&Track> {
         match &self.source {
             Source::Mix { seed } if self.from_mix.contains(&track_id) => Some(seed),
             _ => None,
