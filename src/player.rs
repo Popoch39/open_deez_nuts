@@ -8,9 +8,11 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use decoder::Decoder;
+use decoder::{Decoded, Decoder};
 pub use sound_card::SoundCard;
 pub use spectrum::spectrum;
+
+use crate::media::Media;
 
 /// How far ahead of what is heard the output is fed, so that it never runs
 /// dry between two updates.
@@ -184,9 +186,9 @@ impl Player {
         }
     }
 
-    /// Plays decrypted `media` from its start, in place of whatever was
-    /// playing.
-    pub fn play(&mut self, media: Vec<u8>, now: Instant) -> Result<(), PlayError> {
+    /// Plays `media` from its start, in place of whatever was playing, as
+    /// far as it has arrived and on as the rest arrives.
+    pub fn play(&mut self, media: Media, now: Instant) -> Result<(), PlayError> {
         self.end_playback(now);
         let decoder = Decoder::new(media).map_err(PlayError::Undecodable)?;
         let format = decoder.format();
@@ -228,18 +230,24 @@ impl Player {
         let target = frames_in(elapsed + LEAD, playback.format.sample_rate);
         while !playback.exhausted && playback.fed_frames < target {
             let wanted = (target - playback.fed_frames) * channels;
-            let samples = playback
+            match playback
                 .decoder
                 .read(usize::try_from(wanted).unwrap_or(usize::MAX))
-                .map_err(PlayError::Undecodable)?;
-            if samples.is_empty() {
-                playback.exhausted = true;
-            } else {
-                let gain = self.volume.gain();
-                let samples: Vec<f32> = samples.into_iter().map(|sample| sample * gain).collect();
-                self.sink.play(&samples).map_err(PlayError::Output)?;
-                playback.fed_frames += samples.len() as u64 / channels;
-                playback.remember_handed(&samples);
+                .map_err(PlayError::Undecodable)?
+            {
+                Decoded::Over => playback.exhausted = true,
+                Decoded::Waiting => {
+                    playback.wait_for_media(now);
+                    break;
+                }
+                Decoded::Samples(samples) => {
+                    let gain = self.volume.gain();
+                    let samples: Vec<f32> =
+                        samples.into_iter().map(|sample| sample * gain).collect();
+                    self.sink.play(&samples).map_err(PlayError::Output)?;
+                    playback.fed_frames += samples.len() as u64 / channels;
+                    playback.remember_handed(&samples);
+                }
             }
         }
         if playback.exhausted && elapsed >= playback.fed_duration() {
@@ -401,6 +409,17 @@ impl Playback {
             elapsed.min(self.fed_duration())
         } else {
             elapsed
+        }
+    }
+
+    /// What has not arrived cannot be heard: until it has, the Track stands
+    /// still where the output runs dry.
+    fn wait_for_media(&mut self, now: Instant) {
+        let fed = self.fed_duration();
+        if let Position::Running { since } = self.position
+            && now.saturating_duration_since(since) > fed
+        {
+            self.position = Position::Running { since: now - fed };
         }
     }
 

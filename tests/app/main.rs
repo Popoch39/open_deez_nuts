@@ -25,5 +25,6 @@ mod search_cap;
 mod seek_and_volume;
 mod sign_in;
 mod sign_out;
+mod streaming;
 mod unplayable;
 mod visualizer;

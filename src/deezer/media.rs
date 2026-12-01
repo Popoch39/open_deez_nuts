@@ -1,11 +1,15 @@
-//! Deezer's media service and CDN: from a track token to the encrypted
-//! media, held in memory only (ADR 0001).
+//! Deezer's media service and CDN: from a track token to the media,
+//! decrypted as it arrives and held in memory only (ADR 0001).
 
 use std::future::Future;
 
+use reqwest::StatusCode;
+use reqwest::header::RANGE;
 use serde::{Deserialize, Serialize};
 
+use super::stream_cipher::{CHUNK, TrackCipher};
 use super::{Error, LoadError};
+use crate::media::{Media, MediaWriter};
 
 /// The only cipher this player can decrypt.
 const CIPHER: &str = "BF_CBC_STRIPE";
@@ -118,23 +122,157 @@ impl MediaService {
         }
     }
 
-    /// The whole encrypted media, in memory.
+    /// Starts downloading the media at `url`, decrypted with `cipher`.
     pub fn download(
         &self,
         url: &str,
-    ) -> impl Future<Output = Result<Vec<u8>, LoadError>> + Send + 'static {
+        cipher: TrackCipher,
+    ) -> impl Future<Output = Result<(Media, MediaDownload), LoadError>> + Send + 'static {
         let request = self.http.get(url);
+        let http = self.http.clone();
+        let url = url.to_owned();
         async move {
             let response = request.send().await?.error_for_status()?;
-            // Reading raw bytes decodes nothing, so a failure here is the
-            // connection dropping mid-download, not a response odn does not
-            // understand.
-            let media = response
-                .bytes()
-                .await
-                .map_err(|error| LoadError::Failed(Error::Unreachable(error.to_string())))?;
-            Ok(media.to_vec())
+            let (media, writer) = Media::arriving(response.content_length());
+            Ok((
+                media,
+                MediaDownload {
+                    http,
+                    url,
+                    cipher,
+                    writer,
+                    response: Some(response),
+                    partial: Vec::new(),
+                    unwanted: 0,
+                },
+            ))
         }
+    }
+}
+
+/// A Track's media on its way from the CDN, decrypted as it arrives.
+pub struct MediaDownload {
+    http: reqwest::Client,
+    url: String,
+    cipher: TrackCipher,
+    writer: MediaWriter,
+    /// The answer being read, until the connection is lost.
+    response: Option<reqwest::Response>,
+    /// What has arrived of a chunk not complete yet: the stream is
+    /// decrypted a whole chunk at a time.
+    partial: Vec<u8>,
+    /// Bytes still to drop from the answer: those that had already
+    /// arrived, when the CDN sends the media from its start again.
+    unwanted: u64,
+}
+
+/// How far a download went.
+pub(super) enum Filled {
+    /// At least as far as asked.
+    Enough,
+    /// All of the media has arrived.
+    Complete,
+    /// Nothing plays the media any more.
+    Abandoned,
+}
+
+/// Why a download stopped.
+pub enum DownloadStop {
+    /// There is nothing more to do: all of the media arrived, the rest
+    /// never will and the player says so once it gets there, or nothing
+    /// plays it any more.
+    Over,
+    /// The network was lost: the download is to resume where it stopped
+    /// once it is back.
+    NetworkLost(Box<MediaDownload>),
+}
+
+impl MediaDownload {
+    /// Downloads the rest of the media.
+    pub async fn finish(mut self: Box<Self>) -> DownloadStop {
+        match self.fill(u64::MAX).await {
+            Ok(_) => DownloadStop::Over,
+            Err(Error::Unreachable(_)) => DownloadStop::NetworkLost(self),
+            Err(error) => {
+                self.writer.break_off(error.to_string());
+                DownloadStop::Over
+            }
+        }
+    }
+
+    /// Downloads until at least `bytes` of the media have arrived, or all
+    /// of it.
+    pub(super) async fn fill(&mut self, bytes: u64) -> Result<Filled, Error> {
+        loop {
+            let Some(received) = self.writer.received() else {
+                return Ok(Filled::Abandoned);
+            };
+            if received >= bytes {
+                return Ok(Filled::Enough);
+            }
+            let mut response = match self.response.take() {
+                Some(response) => response,
+                None => self.resume(received).await?,
+            };
+            // Reading raw bytes decodes nothing, so a failure here is the
+            // connection dropping mid-download, not an answer odn does not
+            // understand. The answer goes with it.
+            let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|error| Error::Unreachable(error.to_string()))?
+            else {
+                // A stream ends on a partial chunk, which is never
+                // encrypted.
+                self.writer.append(&self.partial);
+                self.writer.complete();
+                return Ok(Filled::Complete);
+            };
+            self.response = Some(response);
+            if !self.receive(&chunk) {
+                return Ok(Filled::Abandoned);
+            }
+        }
+    }
+
+    /// Asks the CDN for the media from `position` on, a chunk boundary:
+    /// only whole chunks are kept.
+    async fn resume(&mut self, position: u64) -> Result<reqwest::Response, Error> {
+        self.partial.clear();
+        let response = self
+            .http
+            .get(&self.url)
+            .header(RANGE, format!("bytes={position}-"))
+            .send()
+            .await?
+            .error_for_status()?;
+        self.unwanted = if response.status() == StatusCode::PARTIAL_CONTENT {
+            0
+        } else {
+            position
+        };
+        Ok(response)
+    }
+
+    /// Decrypts and keeps the whole chunks `bytes` completes. Returns
+    /// `false` once nothing plays the media any more.
+    fn receive(&mut self, bytes: &[u8]) -> bool {
+        let unwanted = usize::try_from(self.unwanted)
+            .unwrap_or(usize::MAX)
+            .min(bytes.len());
+        self.unwanted -= unwanted as u64;
+        self.partial.extend_from_slice(&bytes[unwanted..]);
+        let whole = self.partial.len() / CHUNK * CHUNK;
+        let Some(received) = self.writer.received() else {
+            return false;
+        };
+        let first_index = received / CHUNK as u64;
+        for (index, chunk) in (first_index..).zip(self.partial[..whole].chunks_mut(CHUNK)) {
+            self.cipher.decrypt_chunk(index, chunk);
+        }
+        let kept = self.writer.append(&self.partial[..whole]);
+        self.partial.drain(..whole);
+        kept
     }
 }
 

@@ -85,6 +85,14 @@ struct State {
     requests: Vec<(Upstream, RecordedRequest)>,
     /// Routes whose responses wait until the test releases them.
     held_routes: HashSet<Route>,
+    /// Held routes that send the head of the response and this many bytes
+    /// of its body before waiting, as a CDN does while a download is under
+    /// way.
+    held_after: HashMap<Route, usize>,
+    /// Routes whose next response is cut after this many bytes of its
+    /// body, the connection closed, as when the network goes away
+    /// mid-download.
+    cut_after: HashMap<Route, usize>,
     /// Routes never answered, the connection left open, as when the network
     /// silently stops answering mid-request.
     stalled_routes: HashSet<Route>,
@@ -239,13 +247,35 @@ impl FixtureServer {
     /// that the harness then waits for the application to receive them.
     pub fn release(&self, upstream: Upstream, method: &str, target: &str) {
         let route = (upstream, method.to_owned(), target.to_owned());
-        self.lock().held_routes.remove(&route);
+        {
+            let mut state = self.lock();
+            state.held_routes.remove(&route);
+            state.held_after.remove(&route);
+        }
         self.shared.releases.send_replace(());
         let deadline = Instant::now() + RELEASE_TIMEOUT;
         while self.lock().held_requests.contains(&route) {
             assert!(Instant::now() < deadline, "held responses were not sent");
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// Like [`Self::hold`], but sends the first `bytes` of the body before
+    /// holding back the rest.
+    pub fn hold_after(&self, upstream: Upstream, method: &str, target: &str, bytes: usize) {
+        let route = (upstream, method.to_owned(), target.to_owned());
+        let mut state = self.lock();
+        state.held_routes.insert(route.clone());
+        state.held_after.insert(route, bytes);
+    }
+
+    /// Closes the connection of the next response to `method target` on
+    /// `upstream` once the first `bytes` of its body are sent; later ones
+    /// are whole.
+    pub fn cut_after(&self, upstream: Upstream, method: &str, target: &str, bytes: usize) {
+        self.lock()
+            .cut_after
+            .insert((upstream, method.to_owned(), target.to_owned()), bytes);
     }
 
     /// Never answers `method target` on `upstream`, leaving the connection
@@ -356,20 +386,38 @@ async fn serve(stream: TcpStream, shared: Arc<Shared>) {
         return;
     }
 
-    let response = route(&shared, method, &full_target, headers, body).await;
+    let range_start = range_start(&headers);
+    let answer = route(&shared, method, &full_target, headers, body).await;
     // The network went down while the request waited for its answer.
     if shared.refuses_connection() {
         return;
     }
-    let (status, Response { body, headers }) = match response {
-        Some(response) => ("200 OK", response),
+    let (status, Response { body, mut headers }, delivery) = match answer {
+        Some((response, delivery)) => ("200 OK", response, delivery),
         None => (
             "404 Not Found",
             Response {
                 body: b"{}".to_vec(),
                 headers: Vec::new(),
             },
+            Delivery::Whole,
         ),
+    };
+    // A download cut short is resumed from where it stopped, as the CDN
+    // allows.
+    let (status, body) = match range_start {
+        Some(start) if status == "200 OK" && start <= body.len() => {
+            headers.push((
+                "content-range".to_owned(),
+                format!(
+                    "bytes {start}-{}/{}",
+                    body.len().saturating_sub(1),
+                    body.len()
+                ),
+            ));
+            ("206 Partial Content", body[start..].to_vec())
+        }
+        _ => (status, body),
     };
     let extra_headers: String = headers
         .iter()
@@ -382,7 +430,62 @@ async fn serve(stream: TcpStream, shared: Arc<Shared>) {
     let mut stream = reader.into_inner();
     // A test that stopped listening is not this server's failure to report.
     let _ = stream.write_all(head.as_bytes()).await;
-    let _ = stream.write_all(&body).await;
+    match delivery {
+        Delivery::Whole => {
+            let _ = stream.write_all(&body).await;
+        }
+        Delivery::HeldAfter { route, bytes } => {
+            let (first, rest) = body.split_at(bytes.min(body.len()));
+            let _ = stream.write_all(first).await;
+            let _ = stream.flush().await;
+            let releases = shared.releases.subscribe();
+            shared.lock().held_requests.push(route.clone());
+            wait_for_release(&shared, &route, releases).await;
+            let _ = stream.write_all(rest).await;
+        }
+        // Dropping the stream closes the connection short of the length
+        // announced.
+        Delivery::CutAfter(bytes) => {
+            let _ = stream.write_all(&body[..bytes.min(body.len())]).await;
+        }
+    }
+}
+
+/// How the body of an answer is sent.
+enum Delivery {
+    Whole,
+    /// The first `bytes`, then the rest once `route` is released.
+    HeldAfter {
+        route: Route,
+        bytes: usize,
+    },
+    /// The first bytes, then the connection is closed.
+    CutAfter(usize),
+}
+
+/// Where the `Range` header of a request asks the body to start, if it
+/// asks for the rest of it from there.
+fn range_start(headers: &[(String, String)]) -> Option<usize> {
+    let (_, value) = headers.iter().find(|(name, _)| name == "range")?;
+    value
+        .strip_prefix("bytes=")?
+        .strip_suffix('-')?
+        .parse()
+        .ok()
+}
+
+/// Waits until `route` is no longer held, then stops counting the request
+/// among the held ones.
+async fn wait_for_release(shared: &Shared, route: &Route, mut releases: watch::Receiver<()>) {
+    while shared.lock().held_routes.contains(route) {
+        if releases.changed().await.is_err() {
+            break;
+        }
+    }
+    let mut state = shared.lock();
+    if let Some(index) = state.held_requests.iter().position(|held| held == route) {
+        state.held_requests.swap_remove(index);
+    }
 }
 
 async fn route(
@@ -391,7 +494,7 @@ async fn route(
     full_target: &str,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
-) -> Option<Response> {
+) -> Option<(Response, Delivery)> {
     let (upstream, target) = [
         Upstream::PublicApi,
         Upstream::PrivateApi,
@@ -407,7 +510,7 @@ async fn route(
     })?;
     let route = (upstream, method.clone(), target.clone());
     // Subscribed before checking, so a release in between is not missed.
-    let mut releases = shared.releases.subscribe();
+    let releases = shared.releases.subscribe();
     let matching = |state: &State| {
         state
             .routes_by_body
@@ -418,7 +521,7 @@ async fn route(
             })
             .map(|(_, _, response)| response.clone())
     };
-    let (held, stalled) = {
+    let (held, stalled, delivery) = {
         let mut state = shared.lock();
         state.requests.push((
             upstream,
@@ -429,26 +532,33 @@ async fn route(
                 body: body.clone(),
             },
         ));
-        let held = state.held_routes.contains(&route);
+        let held_after = state
+            .held_after
+            .get(&route)
+            .copied()
+            .filter(|_| state.held_routes.contains(&route));
+        let held = state.held_routes.contains(&route) && held_after.is_none();
         if held {
             state.held_requests.push(route.clone());
         }
-        (held, state.stalled_routes.contains(&route))
+        let delivery = match (held_after, state.cut_after.remove(&route)) {
+            (Some(bytes), _) => Delivery::HeldAfter {
+                route: route.clone(),
+                bytes,
+            },
+            (None, Some(bytes)) => Delivery::CutAfter(bytes),
+            (None, None) => Delivery::Whole,
+        };
+        (held, state.stalled_routes.contains(&route), delivery)
     };
     if stalled {
         std::future::pending::<()>().await;
     }
     if held {
-        while shared.lock().held_routes.contains(&route) {
-            if releases.changed().await.is_err() {
-                break;
-            }
-        }
-        let mut state = shared.lock();
-        if let Some(index) = state.held_requests.iter().position(|held| *held == route) {
-            state.held_requests.swap_remove(index);
-        }
+        wait_for_release(shared, &route, releases).await;
     }
     let state = shared.lock();
-    matching(&state).or_else(|| state.routes.get(&route).cloned())
+    matching(&state)
+        .or_else(|| state.routes.get(&route).cloned())
+        .map(|response| (response, delivery))
 }

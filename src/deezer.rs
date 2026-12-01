@@ -15,8 +15,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use crate::clock::Clock;
-pub use media::Quality;
+use crate::media::Media;
+use media::Filled;
+pub use media::{DownloadStop, MediaDownload, Quality};
 use rate_limit::RateLimiter;
+use stream_cipher::TrackCipher;
 pub use stream_cipher::decrypt_stream;
 pub use stream_key::{
     ConfiguredKey, KeyError, KeyFingerprint, KeySource, KeySourceError, StreamKey, StreamKeys,
@@ -27,6 +30,10 @@ pub use stream_key::{
 /// `RATE_LIMIT_WINDOW`.
 const RATE_LIMIT_REQUESTS: usize = 10;
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(10);
+
+/// How much of a Track's media must have arrived before it can start
+/// playing: its header and the first seconds of audio.
+const PLAYABLE_FROM: u64 = 128 * 1024;
 
 /// Base URLs of the two Deezer upstreams. Injected so that tests can point
 /// them at a local server replaying recorded responses.
@@ -300,11 +307,15 @@ impl From<reqwest::Error> for LoadError {
     }
 }
 
-/// A Track's media, decrypted, in memory only (ADR 0001).
+/// A Track's media, decrypted, in memory only (ADR 0001): enough of it to
+/// start playing, the rest on its way.
 pub struct LoadedTrack {
-    pub media: Vec<u8>,
+    pub media: Media,
     /// The format the media service served it in.
     pub quality: Quality,
+    /// The download of the rest, to carry on with; `None` once all of it
+    /// has arrived.
+    pub rest: Option<Box<MediaDownload>>,
 }
 
 /// One play of a Track, to report to Deezer once it is over for the player
@@ -537,7 +548,7 @@ impl Deezer {
     }
 
     /// Fetches the media of Track `track_id` and decrypts it, in memory
-    /// only (ADR 0001).
+    /// only (ADR 0001), until enough of it has arrived to start playing.
     pub fn load_track(
         &self,
         session: &Session,
@@ -550,19 +561,30 @@ impl Deezer {
         self.take_request_slots(2 + key_requests)?;
         let key = self.stream_keys.resolve();
         let track_token = self.private_api.track_token(session, track_id);
-        let media = self.media.clone();
+        let media_service = self.media.clone();
         let license_token = session.license_token.clone();
         let max_quality = self.max_quality;
         Ok(async move {
             let key = key.await?;
             let track_token = track_token.await?;
-            let (url, quality) = media
+            let (url, quality) = media_service
                 .media_url(&license_token, &track_token, max_quality)
                 .await?;
-            let encrypted = media.download(&url).await?;
+            let (media, mut download) = media_service
+                .download(&url, TrackCipher::new(track_id, &key))
+                .await?;
+            let rest = match download
+                .fill(PLAYABLE_FROM)
+                .await
+                .map_err(LoadError::Failed)?
+            {
+                Filled::Complete => None,
+                Filled::Enough | Filled::Abandoned => Some(Box::new(download)),
+            };
             Ok(LoadedTrack {
-                media: decrypt_stream(track_id, &key, encrypted),
+                media,
                 quality,
+                rest,
             })
         })
     }
