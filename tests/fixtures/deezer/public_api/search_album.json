@@ -1,0 +1,70 @@
+{
+  "data": [
+    {
+      "id": 6575789,
+      "title": "Random Access Memories",
+      "nb_tracks": 13,
+      "record_type": "album",
+      "explicit_lyrics": false,
+      "artist": {
+        "id": 27,
+        "name": "Daft Punk",
+        "type": "artist"
+      },
+      "type": "album"
+    },
+    {
+      "id": 302127,
+      "title": "Discovery",
+      "nb_tracks": 14,
+      "record_type": "album",
+      "explicit_lyrics": false,
+      "artist": {
+        "id": 27,
+        "name": "Daft Punk",
+        "type": "artist"
+      },
+      "type": "album"
+    },
+    {
+      "id": 304193,
+      "title": "Alive 2007",
+      "nb_tracks": 13,
+      "record_type": "album",
+      "explicit_lyrics": true,
+      "artist": {
+        "id": 27,
+        "name": "Daft Punk",
+        "type": "artist"
+      },
+      "type": "album"
+    },
+    {
+      "id": 301775,
+      "title": "Homework",
+      "nb_tracks": 16,
+      "record_type": "album",
+      "explicit_lyrics": false,
+      "artist": {
+        "id": 27,
+        "name": "Daft Punk",
+        "type": "artist"
+      },
+      "type": "album"
+    },
+    {
+      "id": 192529232,
+      "title": "TRON: Legacy - The Complete Edition (Original Motion Picture Soundtrack)",
+      "nb_tracks": 31,
+      "record_type": "album",
+      "explicit_lyrics": false,
+      "artist": {
+        "id": 27,
+        "name": "Daft Punk",
+        "type": "artist"
+      },
+      "type": "album"
+    }
+  ],
+  "total": 300
+}

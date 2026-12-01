@@ -1,0 +1,12 @@
+{
+  "data": [
+    {
+      "errors": [
+        {
+          "code": 2000,
+          "message": "An error occurred while decoding track token."
+        }
+      ]
+    }
+  ]
+}

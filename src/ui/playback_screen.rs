@@ -1,0 +1,244 @@
+//! The main screen, built around what is playing.
+
+use std::time::Duration;
+
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
+use ratatui::style::Color;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
+
+use super::cover::{self, Cover};
+use super::{icons, theme, visualizer};
+use crate::deezer::Track;
+use crate::player::{HeardAudio, Progress, Volume};
+
+/// What the screen shows about the Track that was last started.
+pub struct NowPlaying<'a> {
+    pub track: &'a Track,
+    pub state: State<'a>,
+    /// What the Visualizer shows; `None` while nothing is heard.
+    pub heard_audio: Option<HeardAudio>,
+    /// `None` while the Track names no Cover.
+    pub cover: Option<&'a Cover>,
+}
+
+pub enum State<'a> {
+    Loading,
+    Playing(Progress),
+    /// Playback could not start or went on; why, for the Listener.
+    Failed(&'a str),
+}
+
+/// Columns kept clear on each side of the details and the progress bar.
+const MARGIN: u16 = 4;
+/// Rows the details, the state, the progress bar and the next Track need.
+const DETAILS_HEIGHT: u16 = 11;
+
+/// `next`: the Track that plays after the current one, if one is known.
+/// `offline`: Deezer could not be reached the last time it was asked.
+pub fn render(
+    frame: &mut Frame,
+    area: Rect,
+    now_playing: Option<&NowPlaying<'_>>,
+    next: Option<&Track>,
+    volume: Volume,
+    volume_problem: Option<&str>,
+    offline: bool,
+) {
+    let accent = cover::accent(now_playing.and_then(|now_playing| now_playing.cover));
+    let mut block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(theme::border())
+        .title(Span::styled(
+            format!(" {} Now Playing ", icons::MUSIC),
+            theme::title(accent),
+        ))
+        .title_bottom(volume_line(volume, volume_problem));
+    if offline {
+        block = block.title(
+            Line::styled(
+                format!(" {} Offline ", icons::OFFLINE),
+                theme::title(theme::RED),
+            )
+            .right_aligned(),
+        );
+    }
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let [upper_half, lower_half] =
+        Layout::vertical([Constraint::Min(DETAILS_HEIGHT), Constraint::Percentage(50)])
+            .areas(inner);
+    // The next Track runs under the Cover too, so that long names fit.
+    let [top, _, next_area] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(upper_half);
+    // Twice as wide as high makes it square in most fonts, while the details
+    // keep most of the width.
+    let cover_width = (top.height * 2).min(top.width.saturating_sub(3 * MARGIN) * 2 / 5);
+    let [cover_area, details_area] =
+        Layout::horizontal([Constraint::Length(cover_width), Constraint::Fill(1)])
+            .spacing(MARGIN)
+            .horizontal_margin(MARGIN)
+            .areas(top);
+    cover::render(
+        frame,
+        cover_area,
+        now_playing.and_then(|now_playing| now_playing.cover),
+    );
+
+    let Some(now_playing) = now_playing else {
+        render_empty_state(frame, details_area);
+        return;
+    };
+    let [details, _, state, _, progress] = Layout::vertical([
+        Constraint::Length(3),
+        Constraint::Length(1),
+        Constraint::Length(3),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .flex(Flex::Center)
+    .areas(details_area);
+
+    let track = now_playing.track;
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::styled(track.title.as_str(), theme::title(accent)),
+            Line::raw(track.artist.as_str()),
+            Line::styled(track.album.as_str(), theme::dimmed()),
+        ])
+        .centered(),
+        details,
+    );
+    frame.render_widget(state_line(&now_playing.state, accent), state);
+    match &now_playing.state {
+        State::Loading => render_progress(
+            frame,
+            progress,
+            accent,
+            Duration::ZERO,
+            Some(track.duration),
+        ),
+        State::Playing(playing) => render_progress(
+            frame,
+            progress,
+            accent,
+            playing.elapsed,
+            playing.total.or(Some(track.duration)),
+        ),
+        State::Failed(_) => {}
+    }
+    visualizer::render(
+        frame,
+        lower_half.inner(Margin::new(MARGIN, 0)),
+        now_playing.heard_audio.as_ref(),
+        accent,
+    );
+    if let Some(next) = next {
+        frame.render_widget(
+            Line::from(vec![
+                Span::styled(format!("{} Next  ", icons::NEXT), theme::dimmed()),
+                Span::raw(next.title.as_str()),
+                Span::styled(format!(" · {}", next.artist), theme::dimmed()),
+            ])
+            .centered(),
+            next_area.inner(Margin::new(MARGIN, 0)),
+        );
+    }
+}
+
+/// `text` on the bottom border, for a notice about something the player
+/// did on its own.
+pub fn render_notice(frame: &mut Frame, area: Rect, text: &str) {
+    let Some(row) = area.bottom().checked_sub(1) else {
+        return;
+    };
+    let line = Rect::new(area.x + 2, row, area.width.saturating_sub(4), 1).intersection(area);
+    frame.render_widget(
+        Span::styled(format!(" {} {text} ", icons::WARNING), theme::base()),
+        line,
+    );
+}
+
+/// ` 󰕾 80% `, with what went wrong when it could not be remembered.
+fn volume_line(volume: Volume, problem: Option<&str>) -> Line<'static> {
+    let mut spans = vec![Span::styled(
+        format!(" {} {}% ", icons::VOLUME, volume.percent()),
+        theme::dimmed(),
+    )];
+    if let Some(problem) = problem {
+        spans.push(Span::styled(
+            format!("{} {problem} ", icons::WARNING),
+            theme::title(theme::RED),
+        ));
+    }
+    Line::from(spans).right_aligned()
+}
+
+fn render_empty_state(frame: &mut Frame, area: Rect) {
+    let [middle] = Layout::vertical([Constraint::Length(3)])
+        .flex(Flex::Center)
+        .areas(area);
+    let empty_state = Paragraph::new(vec![
+        Line::styled(icons::MUSIC, theme::title(theme::DEFAULT_ACCENT)),
+        Line::default(),
+        Line::styled("Nothing is playing", theme::dimmed()),
+    ])
+    .centered();
+    frame.render_widget(empty_state, middle);
+}
+
+fn state_line<'a>(state: &State<'a>, accent: Color) -> Paragraph<'a> {
+    let line = match state {
+        State::Loading => Line::styled(format!("{} Loading…", icons::LOADING), theme::dimmed()),
+        State::Playing(Progress { paused: true, .. }) => {
+            Line::styled(format!("{} Paused", icons::PAUSE), theme::title(accent))
+        }
+        State::Playing(_) => Line::styled(format!("{} Playing", icons::PLAY), theme::dimmed()),
+        State::Failed(message) => Line::styled(
+            format!("{} {message}", icons::WARNING),
+            theme::title(theme::RED),
+        ),
+    };
+    Paragraph::new(line).centered().wrap(Wrap { trim: true })
+}
+
+/// `0:42 ━━━━━━━──────────── 3:46`
+fn render_progress(
+    frame: &mut Frame,
+    area: Rect,
+    accent: Color,
+    elapsed: Duration,
+    total: Option<Duration>,
+) {
+    let elapsed_text = format_duration(elapsed);
+    let total_text = total.map_or_else(|| "-:--".to_owned(), format_duration);
+    let bar_width = usize::from(area.width)
+        .saturating_sub(elapsed_text.chars().count() + total_text.chars().count() + 2);
+    let ratio = match total {
+        Some(total) if !total.is_zero() => (elapsed.as_secs_f64() / total.as_secs_f64()).min(1.0),
+        _ => 0.0,
+    };
+    let filled = (ratio * bar_width as f64).round() as usize;
+    frame.render_widget(
+        Line::from(vec![
+            Span::raw(elapsed_text),
+            Span::raw(" "),
+            Span::styled("━".repeat(filled), theme::title(accent)),
+            Span::styled("─".repeat(bar_width - filled), theme::border()),
+            Span::raw(" "),
+            Span::raw(total_text),
+        ]),
+        area,
+    );
+}
+
+fn format_duration(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}

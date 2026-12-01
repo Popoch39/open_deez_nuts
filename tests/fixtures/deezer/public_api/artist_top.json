@@ -1,0 +1,110 @@
+{
+  "data": [
+    {
+      "id": 67238732,
+      "readable": true,
+      "title": "Instant Crush (feat. Julian Casablancas)",
+      "title_short": "Instant Crush",
+      "duration": 337,
+      "rank": 972797,
+      "explicit_lyrics": false,
+      "preview": "",
+      "contributors": [
+        {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist",
+          "role": "Main"
+        },
+        {
+          "id": 295821,
+          "name": "Julian Casablancas",
+          "type": "artist",
+          "role": "Main"
+        }
+      ],
+      "artist": {
+        "id": 27,
+        "name": "Daft Punk",
+        "type": "artist"
+      },
+      "album": {
+        "id": 6575789,
+        "title": "Random Access Memories",
+        "type": "album"
+      },
+      "type": "track"
+    },
+    {
+      "id": 66609426,
+      "readable": true,
+      "title": "Get Lucky (Radio Edit - feat. Pharrell Williams and Nile Rodgers)",
+      "title_short": "Get Lucky",
+      "duration": 248,
+      "rank": 954234,
+      "explicit_lyrics": false,
+      "preview": "",
+      "contributors": [
+        {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist",
+          "role": "Main"
+        },
+        {
+          "id": 103,
+          "name": "Pharrell Williams",
+          "type": "artist",
+          "role": "Main"
+        },
+        {
+          "id": 7207,
+          "name": "Nile Rodgers",
+          "type": "artist",
+          "role": "Main"
+        }
+      ],
+      "artist": {
+        "id": 27,
+        "name": "Daft Punk",
+        "type": "artist"
+      },
+      "album": {
+        "id": 6516139,
+        "title": "Get Lucky (Radio Edit - feat. Pharrell Williams and Nile Rodgers)",
+        "type": "album"
+      },
+      "type": "track"
+    },
+    {
+      "id": 3135553,
+      "readable": true,
+      "title": "One More Time",
+      "title_short": "One More Time",
+      "duration": 320,
+      "rank": 934309,
+      "explicit_lyrics": false,
+      "preview": "",
+      "contributors": [
+        {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist",
+          "role": "Main"
+        }
+      ],
+      "artist": {
+        "id": 27,
+        "name": "Daft Punk",
+        "type": "artist"
+      },
+      "album": {
+        "id": 302127,
+        "title": "Discovery",
+        "type": "album"
+      },
+      "type": "track"
+    }
+  ],
+  "total": 3
+}

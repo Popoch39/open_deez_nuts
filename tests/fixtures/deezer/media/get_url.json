@@ -1,0 +1,29 @@
+{
+  "data": [
+    {
+      "media": [
+        {
+          "cipher": {
+            "type": "BF_CBC_STRIPE"
+          },
+          "exp": 1796149504,
+          "filesize": 25275843,
+          "format": "FLAC",
+          "media_type": "FULL",
+          "media_version": 3,
+          "nbf": 1796077504,
+          "sources": [
+            {
+              "provider": "akg",
+              "url": "https://cdnt-proxy.dzcdn.net/media/1/FAKE_PATH?FAKE_QUERY"
+            },
+            {
+              "provider": "fyg",
+              "url": "https://cdnt-proxy.dzcdn.net/media/1/FAKE_PATH?FAKE_QUERY"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

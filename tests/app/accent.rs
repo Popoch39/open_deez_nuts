@@ -1,0 +1,143 @@
+//! The accent colour follows the Cover of what is playing.
+
+use std::time::Duration;
+
+use odn::ui::accent_of;
+use ratatui::crossterm::event::KeyCode;
+use ratatui::style::Color;
+
+use crate::cover::{
+    AERODYNAMIC_PICTURE, BLUE, PICTURE, RED, cover_of, serve_cover, serve_search_with_cover,
+};
+use crate::mix::serve_track_and_mix;
+use crate::playing::{
+    PAUSE, TRACK_SECONDS, play_first_result, recorded_media_urls, serve_media, serve_track,
+};
+use crate::support::Harness;
+use crate::visualizer::{BAR_GLYPHS, noise};
+
+const TOKYO_NIGHT_BLUE: Color = Color::Rgb(0x7a, 0xa2, 0xf7);
+/// What the elapsed part of the progress bar is drawn with.
+const PROGRESS: &str = "━";
+/// What marks the selected result.
+const SELECTION: &str = "▌";
+
+/// The accent a Cover of a single `color` gives, from the pure extraction
+/// tested on its own.
+fn accent_of_cover(color: [u8; 3]) -> Color {
+    let cover = image::load_from_memory(&cover_of(color)).expect("a PNG decodes");
+    accent_of(&cover)
+}
+
+/// Foreground colours of the cells drawn with any of `symbols`.
+fn colours_of(harness: &Harness, symbols: &[&str]) -> Vec<Color> {
+    let (width, height) = harness.size();
+    (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .map(|(x, y)| harness.cell(x, y))
+        .filter(|cell| symbols.contains(&cell.symbol()))
+        .map(|cell| cell.fg)
+        .collect()
+}
+
+/// Asserts that some cells are drawn with `symbols` and all in `colour`.
+fn assert_drawn_in(harness: &Harness, symbols: &[&str], colour: Color) {
+    let colours = colours_of(harness, symbols);
+    assert!(!colours.is_empty(), "no {symbols:?}\n{}", harness.screen());
+    assert!(
+        colours.iter().all(|&drawn| drawn == colour),
+        "{symbols:?} drawn in {colours:?}, not {colour:?}\n{}",
+        harness.screen()
+    );
+}
+
+fn bar_glyphs() -> Vec<String> {
+    BAR_GLYPHS.chars().map(String::from).collect()
+}
+
+#[test]
+fn the_visualizer_and_the_progress_bar_take_the_accent_of_the_cover() {
+    let mut harness = Harness::launch();
+    serve_media(&harness, &recorded_media_urls(), noise(5));
+    serve_search_with_cover(&harness, PICTURE);
+    serve_cover(&harness, PICTURE, RED);
+    play_first_result(&mut harness);
+
+    harness.advance(Duration::from_secs(1));
+
+    let accent = accent_of_cover(RED);
+    assert_ne!(accent, TOKYO_NIGHT_BLUE);
+    assert_drawn_in(&harness, &[PROGRESS], accent);
+    let bars = bar_glyphs();
+    let bars: Vec<&str> = bars.iter().map(String::as_str).collect();
+    assert_drawn_in(&harness, &bars, accent);
+}
+
+#[test]
+fn the_selection_takes_the_accent_of_the_cover() {
+    let mut harness = Harness::launch();
+    serve_track(&harness);
+    serve_search_with_cover(&harness, PICTURE);
+    serve_cover(&harness, PICTURE, RED);
+    play_first_result(&mut harness);
+
+    harness.press(KeyCode::Char('/'));
+
+    assert_drawn_in(&harness, &[SELECTION], accent_of_cover(RED));
+}
+
+#[test]
+fn the_accent_is_the_default_blue_when_nothing_is_playing() {
+    let mut harness = Harness::launch();
+    serve_track(&harness);
+    for character in "daft punk".chars() {
+        harness.press(KeyCode::Char(character));
+    }
+
+    harness.advance(PAUSE);
+
+    assert_drawn_in(&harness, &[SELECTION], TOKYO_NIGHT_BLUE);
+}
+
+#[test]
+fn the_accent_is_the_default_blue_when_the_track_names_no_cover() {
+    let mut harness = Harness::launch();
+    serve_track(&harness);
+    play_first_result(&mut harness);
+
+    harness.advance(Duration::from_secs(1));
+
+    assert_drawn_in(&harness, &[PROGRESS], TOKYO_NIGHT_BLUE);
+}
+
+#[test]
+fn the_accent_is_the_default_blue_while_the_cover_cannot_be_had() {
+    let mut harness = Harness::launch();
+    serve_track(&harness);
+    serve_search_with_cover(&harness, PICTURE);
+    play_first_result(&mut harness);
+
+    harness.advance(Duration::from_secs(1));
+
+    assert_drawn_in(&harness, &[PROGRESS], TOKYO_NIGHT_BLUE);
+}
+
+#[test]
+fn the_accent_changes_with_the_track() {
+    let mut harness = Harness::launch();
+    serve_track_and_mix(&harness);
+    serve_search_with_cover(&harness, PICTURE);
+    serve_cover(&harness, PICTURE, RED);
+    serve_cover(&harness, AERODYNAMIC_PICTURE, BLUE);
+    play_first_result(&mut harness);
+    harness.advance(Duration::from_secs(1));
+    assert_drawn_in(&harness, &[PROGRESS], accent_of_cover(RED));
+
+    harness.advance(Duration::from_secs(TRACK_SECONDS as u64));
+    let screen = harness.screen();
+    assert!(screen.contains("Aerodynamic"), "{screen}");
+    harness.press(KeyCode::Char('/'));
+
+    assert_ne!(accent_of_cover(BLUE), accent_of_cover(RED));
+    assert_drawn_in(&harness, &[SELECTION], accent_of_cover(BLUE));
+}

@@ -1,0 +1,313 @@
+{
+  "id": 302127,
+  "title": "Discovery",
+  "nb_tracks": 14,
+  "duration": 3662,
+  "release_date": "2001-03-07",
+  "record_type": "album",
+  "available": true,
+  "artist": {
+    "id": 27,
+    "name": "Daft Punk",
+    "type": "artist"
+  },
+  "type": "album",
+  "tracks": {
+    "data": [
+      {
+        "id": 3135553,
+        "readable": true,
+        "title": "One More Time",
+        "title_short": "One More Time",
+        "duration": 320,
+        "rank": 934309,
+        "explicit_lyrics": false,
+        "preview": "",
+        "artist": {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist"
+        },
+        "album": {
+          "id": 302127,
+          "title": "Discovery",
+          "type": "album"
+        },
+        "type": "track"
+      },
+      {
+        "id": 3135554,
+        "readable": true,
+        "title": "Aerodynamic",
+        "title_short": "Aerodynamic",
+        "duration": 212,
+        "rank": 765541,
+        "explicit_lyrics": false,
+        "preview": "",
+        "artist": {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist"
+        },
+        "album": {
+          "id": 302127,
+          "title": "Discovery",
+          "type": "album"
+        },
+        "type": "track"
+      },
+      {
+        "id": 3135555,
+        "readable": true,
+        "title": "Digital Love",
+        "title_short": "Digital Love",
+        "duration": 301,
+        "rank": 758096,
+        "explicit_lyrics": false,
+        "preview": "",
+        "artist": {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist"
+        },
+        "album": {
+          "id": 302127,
+          "title": "Discovery",
+          "type": "album"
+        },
+        "type": "track"
+      },
+      {
+        "id": 3135556,
+        "readable": true,
+        "title": "Harder, Better, Faster, Stronger",
+        "title_short": "Harder, Better, Faster, Stronger",
+        "duration": 226,
+        "rank": 810329,
+        "explicit_lyrics": false,
+        "preview": "",
+        "artist": {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist"
+        },
+        "album": {
+          "id": 302127,
+          "title": "Discovery",
+          "type": "album"
+        },
+        "type": "track"
+      },
+      {
+        "id": 3135557,
+        "readable": true,
+        "title": "Crescendolls",
+        "title_short": "Crescendolls",
+        "duration": 211,
+        "rank": 628948,
+        "explicit_lyrics": false,
+        "preview": "",
+        "artist": {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist"
+        },
+        "album": {
+          "id": 302127,
+          "title": "Discovery",
+          "type": "album"
+        },
+        "type": "track"
+      },
+      {
+        "id": 3135558,
+        "readable": true,
+        "title": "Nightvision",
+        "title_short": "Nightvision",
+        "duration": 104,
+        "rank": 602583,
+        "explicit_lyrics": false,
+        "preview": "",
+        "artist": {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist"
+        },
+        "album": {
+          "id": 302127,
+          "title": "Discovery",
+          "type": "album"
+        },
+        "type": "track"
+      },
+      {
+        "id": 3135559,
+        "readable": true,
+        "title": "Superheroes",
+        "title_short": "Superheroes",
+        "duration": 237,
+        "rank": 624184,
+        "explicit_lyrics": false,
+        "preview": "",
+        "artist": {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist"
+        },
+        "album": {
+          "id": 302127,
+          "title": "Discovery",
+          "type": "album"
+        },
+        "type": "track"
+      },
+      {
+        "id": 3135560,
+        "readable": true,
+        "title": "High Life",
+        "title_short": "High Life",
+        "duration": 201,
+        "rank": 606701,
+        "explicit_lyrics": false,
+        "preview": "",
+        "artist": {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist"
+        },
+        "album": {
+          "id": 302127,
+          "title": "Discovery",
+          "type": "album"
+        },
+        "type": "track"
+      },
+      {
+        "id": 3135561,
+        "readable": true,
+        "title": "Something About Us",
+        "title_short": "Something About Us",
+        "duration": 232,
+        "rank": 785141,
+        "explicit_lyrics": false,
+        "preview": "",
+        "artist": {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist"
+        },
+        "album": {
+          "id": 302127,
+          "title": "Discovery",
+          "type": "album"
+        },
+        "type": "track"
+      },
+      {
+        "id": 3135562,
+        "readable": true,
+        "title": "Voyager",
+        "title_short": "Voyager",
+        "duration": 227,
+        "rank": 732191,
+        "explicit_lyrics": false,
+        "preview": "",
+        "artist": {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist"
+        },
+        "album": {
+          "id": 302127,
+          "title": "Discovery",
+          "type": "album"
+        },
+        "type": "track"
+      },
+      {
+        "id": 3135563,
+        "readable": true,
+        "title": "Veridis Quo",
+        "title_short": "Veridis Quo",
+        "duration": 345,
+        "rank": 917316,
+        "explicit_lyrics": false,
+        "preview": "",
+        "artist": {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist"
+        },
+        "album": {
+          "id": 302127,
+          "title": "Discovery",
+          "type": "album"
+        },
+        "type": "track"
+      },
+      {
+        "id": 3135564,
+        "readable": true,
+        "title": "Short Circuit",
+        "title_short": "Short Circuit",
+        "duration": 206,
+        "rank": 527446,
+        "explicit_lyrics": false,
+        "preview": "",
+        "artist": {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist"
+        },
+        "album": {
+          "id": 302127,
+          "title": "Discovery",
+          "type": "album"
+        },
+        "type": "track"
+      },
+      {
+        "id": 3135565,
+        "readable": true,
+        "title": "Face to Face",
+        "title_short": "Face to Face",
+        "duration": 240,
+        "rank": 677230,
+        "explicit_lyrics": false,
+        "preview": "",
+        "artist": {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist"
+        },
+        "album": {
+          "id": 302127,
+          "title": "Discovery",
+          "type": "album"
+        },
+        "type": "track"
+      },
+      {
+        "id": 3135566,
+        "readable": true,
+        "title": "Too Long",
+        "title_short": "Too Long",
+        "duration": 600,
+        "rank": 608394,
+        "explicit_lyrics": false,
+        "preview": "",
+        "artist": {
+          "id": 27,
+          "name": "Daft Punk",
+          "type": "artist"
+        },
+        "album": {
+          "id": 302127,
+          "title": "Discovery",
+          "type": "album"
+        },
+        "type": "track"
+      }
+    ]
+  }
+}
