@@ -69,8 +69,8 @@ fn selected_track(harness: &Harness) -> String {
     card.split('│').next().unwrap_or_default().trim().to_owned()
 }
 
-/// The Track searches sent; each one goes with an Album search for the
-/// same query.
+/// The Track searches sent; each one goes with an Artist search and an
+/// Album search for the same query.
 fn search_targets(harness: &Harness) -> Vec<String> {
     harness
         .deezer()
@@ -309,9 +309,6 @@ fn outside_the_field_q_quits() {
 #[test]
 fn searches_beyond_the_rate_limit_wait_for_their_turn() {
     let mut harness = Harness::launch();
-    // Signing in at launch took a request slot: let it leave the window so
-    // that every slot is left for searches.
-    harness.advance(Duration::from_secs(10));
     let typing_pause = Duration::from_millis(400);
 
     for _ in 0..11 {

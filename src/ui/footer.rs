@@ -170,6 +170,33 @@ pub fn album_keys() -> Vec<KeyHint> {
     ]
 }
 
+/// Inside an opened Artist. `enter`: what Enter does to the selected
+/// entry.
+pub fn artist_keys(enter: &'static str) -> Vec<KeyHint> {
+    vec![
+        KeyHint {
+            key: "↑↓/jk",
+            action: "Select",
+        },
+        KeyHint {
+            key: "Enter",
+            action: enter,
+        },
+        KeyHint {
+            key: "s",
+            action: "Start Artist",
+        },
+        KeyHint {
+            key: "Esc",
+            action: "Back",
+        },
+        KeyHint {
+            key: "q",
+            action: "Quit",
+        },
+    ]
+}
+
 pub fn render(frame: &mut Frame, area: Rect, hints: &[KeyHint]) {
     let mut spans = vec![Span::styled(
         format!(" {} ", icons::KEYBOARD),

@@ -1,0 +1,26 @@
+{
+  "data": [
+    {
+      "id": 27,
+      "name": "Daft Punk",
+      "nb_album": 39,
+      "nb_fan": 5247926,
+      "type": "artist"
+    },
+    {
+      "id": 6404,
+      "name": "Justice",
+      "nb_album": 47,
+      "nb_fan": 819237,
+      "type": "artist"
+    },
+    {
+      "id": 12178,
+      "name": "Calvin Harris",
+      "nb_album": 158,
+      "nb_fan": 12361301,
+      "type": "artist"
+    }
+  ],
+  "total": 3
+}

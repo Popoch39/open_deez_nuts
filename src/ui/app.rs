@@ -18,7 +18,7 @@ use super::{footer, theme};
 use crate::arl_store::ArlStore;
 use crate::clock::Clock;
 use crate::deezer::{
-    self, Album, Arl, ConfiguredKey, Deezer, KeyError, Listen, ListenContext, LoadError,
+    self, Album, Arl, Artist, ConfiguredKey, Deezer, KeyError, Listen, ListenContext, LoadError,
     LoadedTrack, Quality, Session, SignInError, Track,
 };
 use crate::player::{PlayError, Player, Volume};
@@ -46,7 +46,10 @@ pub struct Services {
 /// interface.
 enum Completion {
     Search(SearchId, Result<Vec<Track>, deezer::Error>),
+    ArtistSearch(SearchId, Result<Vec<Artist>, deezer::Error>),
     AlbumSearch(SearchId, Result<Vec<Album>, deezer::Error>),
+    TopTracks(u64, Result<Vec<Track>, deezer::Error>),
+    ArtistAlbums(u64, Result<Vec<Album>, deezer::Error>),
     AlbumTracks(u64, Result<Vec<Track>, deezer::Error>),
     SignIn(Result<Session, SignInError>),
     Renewal(Result<Session, SignInError>),
@@ -338,6 +341,14 @@ impl App {
                     self.start_queue(Queue::album(tracks, start), track, context, now);
                     return;
                 }
+                KeyOutcome::PlayTopTracks { tracks, start } => {
+                    let Some(track) = tracks.get(start).cloned() else {
+                        return;
+                    };
+                    let context = self.search_context();
+                    self.start_queue(Queue::top_tracks(tracks, start), track, context, now);
+                    return;
+                }
                 KeyOutcome::Ignored => {}
             }
         }
@@ -373,7 +384,7 @@ impl App {
         }
     }
 
-    /// Albums are reached through the search, so their Tracks are reported
+    /// Artists and Albums are reached through the search, so their Tracks are reported
     /// as played from it.
     fn search_context(&self) -> ListenContext {
         ListenContext::Search {
@@ -553,8 +564,18 @@ impl App {
             self.in_flight_requests -= 1;
             match completion {
                 Completion::Search(search, result) => self.search_finished(search, result),
+                Completion::ArtistSearch(search, result) => {
+                    self.artist_search_finished(search, result);
+                }
                 Completion::AlbumSearch(search, result) => {
                     self.album_search_finished(search, result);
+                }
+                Completion::TopTracks(artist, result) => {
+                    let result = result.map(|tracks| self.known_unplayable(tracks));
+                    self.search.receive_top_tracks(artist, result);
+                }
+                Completion::ArtistAlbums(artist, result) => {
+                    self.search.receive_artist_albums(artist, result);
                 }
                 Completion::AlbumTracks(album, result) => self.search.receive_album(album, result),
                 Completion::SignIn(verdict) => self.sign_in_finished(verdict),
@@ -590,6 +611,21 @@ impl App {
                 }
             }
         }
+        if let Some(query) = self.search.due_artist_search(now) {
+            if let Some(retry_at) = self.offline_until(now) {
+                self.search.artist_search_postponed(retry_at);
+            } else {
+                match self.services.deezer.search_artists(query) {
+                    Ok(request) => {
+                        let search = self.search.artist_search_sent();
+                        self.spawn(async move { Completion::ArtistSearch(search, request.await) });
+                    }
+                    Err(limited) => self
+                        .search
+                        .artist_search_postponed(now + limited.retry_after),
+                }
+            }
+        }
         if let Some(query) = self.search.due_album_search(now) {
             if let Some(retry_at) = self.offline_until(now) {
                 self.search.album_search_postponed(retry_at);
@@ -605,6 +641,37 @@ impl App {
                 }
             }
         }
+        if let Some(artist) = self.search.due_top_tracks(now) {
+            if let Some(retry_at) = self.offline_until(now) {
+                self.search.top_tracks_postponed(retry_at);
+            } else {
+                match self.services.deezer.top_tracks(artist) {
+                    Ok(request) => {
+                        self.search.top_tracks_sent();
+                        self.spawn(async move { Completion::TopTracks(artist, request.await) });
+                    }
+                    Err(limited) => self.search.top_tracks_postponed(now + limited.retry_after),
+                }
+            }
+        }
+        if let Some(artist) = self.search.due_artist_albums(now) {
+            if let Some(retry_at) = self.offline_until(now) {
+                self.search.artist_albums_postponed(retry_at);
+            } else {
+                let artist_id = artist.id;
+                match self.services.deezer.artist_albums(artist) {
+                    Ok(request) => {
+                        self.search.artist_albums_sent();
+                        self.spawn(
+                            async move { Completion::ArtistAlbums(artist_id, request.await) },
+                        );
+                    }
+                    Err(limited) => self
+                        .search
+                        .artist_albums_postponed(now + limited.retry_after),
+                }
+            }
+        }
         if let Some(album) = self.search.due_album(now) {
             if let Some(retry_at) = self.offline_until(now) {
                 self.search.album_postponed(retry_at);
@@ -617,6 +684,22 @@ impl App {
                     Err(limited) => self.search.album_postponed(now + limited.retry_after),
                 }
             }
+        }
+    }
+
+    fn artist_search_finished(
+        &mut self,
+        search: SearchId,
+        result: Result<Vec<Artist>, deezer::Error>,
+    ) {
+        if let Err(deezer::Error::Unreachable(_)) = result {
+            let retry_at = self.network_lost(self.services.clock.now());
+            if self.search.is_latest(search) {
+                self.search.artist_search_postponed(retry_at);
+            }
+        } else {
+            self.connection = Connection::Online;
+            self.search.receive_artists(search, result);
         }
     }
 

@@ -10,7 +10,7 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 
 use super::footer::{self, KeyHint};
 use super::{icons, theme};
-use crate::deezer::{self, Album, Track};
+use crate::deezer::{self, Album, Artist, Track};
 
 /// How long typing must pause before the query is sent, so that a word
 /// typed quickly costs one request instead of one per letter.
@@ -33,10 +33,12 @@ pub struct SearchPopup {
     /// The query the shown results answer.
     searched: String,
     results: Results,
-    /// Index of the selected result: Tracks first, then Albums.
+    /// Index of the selected result: Tracks first, then Artists, then
+    /// Albums.
     selected: usize,
-    /// The Album opened from the results, shown in their place.
-    album: Option<AlbumView>,
+    /// What was opened from the results, shown in their place, the last
+    /// one on top: an Artist or an Album, or an Album of an Artist.
+    views: Vec<View>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,6 +62,12 @@ pub enum KeyOutcome {
         tracks: Vec<Track>,
         start: usize,
     },
+    /// The Listener chose to play an Artist's Top Tracks from the one at
+    /// `start`; the popup has closed.
+    PlayTopTracks {
+        tracks: Vec<Track>,
+        start: usize,
+    },
 }
 
 enum Results {
@@ -67,41 +75,74 @@ enum Results {
     Loading,
     Loaded {
         tracks: Vec<Track>,
-        albums: Albums,
+        artists: Pending<Vec<Artist>>,
+        albums: Pending<Vec<Album>>,
     },
     Failed(String),
     /// Deezer could not be reached; the query waits for the network.
     Offline,
 }
 
-/// The Albums matching the search, asked for once its Tracks have come, so
-/// that a search that cannot reach Deezer costs a single request.
-enum Albums {
+/// Something asked of Deezer for the popup. The Artists and Albums matching
+/// a search are asked for once its Tracks have come, so that a search that
+/// cannot reach Deezer costs a single request.
+enum Pending<T> {
     /// To be asked for at this time; `None`: right away.
     Due(Option<Instant>),
     Sent,
-    Loaded(Vec<Album>),
+    Loaded(T),
     Failed(String),
+}
+
+impl<T> Pending<T> {
+    fn is_due(&self, now: Instant) -> bool {
+        matches!(self, Self::Due(due) if due.is_none_or(|due| due <= now))
+    }
+
+    /// Takes `result` in, if it is still awaited.
+    fn receive(&mut self, result: Result<T, deezer::Error>) {
+        if matches!(self, Self::Sent) {
+            *self = match result {
+                Ok(loaded) => Self::Loaded(loaded),
+                Err(error) => Self::Failed(error.to_string()),
+            };
+        }
+    }
+}
+
+impl<T> Pending<Vec<T>> {
+    fn loaded(&self) -> &[T] {
+        match self {
+            Self::Loaded(items) => items,
+            _ => &[],
+        }
+    }
 }
 
 /// One of the loaded results.
 enum Entry<'a> {
     Track(&'a Track),
+    Artist(&'a Artist),
     Album(&'a Album),
+}
+
+enum View {
+    Artist(ArtistView),
+    Album(AlbumView),
+}
+
+struct ArtistView {
+    artist: Artist,
+    top_tracks: Pending<Vec<Track>>,
+    albums: Pending<Vec<Album>>,
+    /// Index of the selected entry: Top Tracks first, then Albums.
+    selected: usize,
 }
 
 struct AlbumView {
     album: Album,
-    tracks: AlbumTracks,
+    tracks: Pending<Vec<Track>>,
     selected: usize,
-}
-
-enum AlbumTracks {
-    /// To be asked for at this time.
-    Due(Instant),
-    Sent,
-    Loaded(Vec<Track>),
-    Failed(String),
 }
 
 impl SearchPopup {
@@ -117,7 +158,7 @@ impl SearchPopup {
             searched: String::new(),
             results: Results::Idle,
             selected: 0,
-            album: None,
+            views: Vec::new(),
         }
     }
 
@@ -137,11 +178,13 @@ impl SearchPopup {
 
     /// The keys available in the part of the popup that has focus.
     pub fn key_hints(&self) -> Vec<KeyHint> {
-        if self.album.is_some() {
-            return footer::album_keys();
+        match self.views.last() {
+            Some(View::Album(_)) => return footer::album_keys(),
+            Some(View::Artist(view)) => return footer::artist_keys(view.enter_action()),
+            None => {}
         }
         let enter = match self.selected_entry() {
-            Some(Entry::Album(_)) => "Open",
+            Some(Entry::Artist(_) | Entry::Album(_)) => "Open",
             Some(Entry::Track(_)) | None => "Play",
         };
         match self.focus {
@@ -151,42 +194,53 @@ impl SearchPopup {
     }
 
     fn selected_entry(&self) -> Option<Entry<'_>> {
-        let Results::Loaded { tracks, albums } = &self.results else {
+        let Results::Loaded {
+            tracks,
+            artists,
+            albums,
+        } = &self.results
+        else {
             return None;
         };
-        match tracks.get(self.selected) {
-            Some(track) => Some(Entry::Track(track)),
-            None => match albums {
-                Albums::Loaded(albums) => {
-                    albums.get(self.selected - tracks.len()).map(Entry::Album)
-                }
-                _ => None,
-            },
-        }
+        tracks
+            .iter()
+            .map(Entry::Track)
+            .chain(artists.loaded().iter().map(Entry::Artist))
+            .chain(albums.loaded().iter().map(Entry::Album))
+            .nth(self.selected)
     }
 
     fn result_count(&self) -> usize {
         match &self.results {
-            Results::Loaded { tracks, albums } => {
-                let albums = match albums {
-                    Albums::Loaded(albums) => albums.len(),
-                    _ => 0,
-                };
-                tracks.len() + albums
-            }
+            Results::Loaded {
+                tracks,
+                artists,
+                albums,
+            } => tracks.len() + artists.loaded().len() + albums.loaded().len(),
             _ => 0,
         }
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, now: Instant) -> KeyOutcome {
-        if let Some(view) = &mut self.album {
-            return match view.handle_key(key) {
-                AlbumKey::Back => {
-                    self.album = None;
+        if let Some(view) = self.views.last_mut() {
+            let view_key = match view {
+                View::Artist(view) => view.handle_key(key),
+                View::Album(view) => view.handle_key(key),
+            };
+            return match view_key {
+                ViewKey::Back => {
+                    self.views.pop();
                     KeyOutcome::Handled
                 }
-                AlbumKey::Outcome(outcome) => {
-                    if matches!(outcome, KeyOutcome::PlayAlbum { .. }) {
+                ViewKey::Open(album) => {
+                    self.views.push(View::Album(AlbumView::new(album, now)));
+                    KeyOutcome::Handled
+                }
+                ViewKey::Outcome(outcome) => {
+                    if matches!(
+                        outcome,
+                        KeyOutcome::PlayAlbum { .. } | KeyOutcome::PlayTopTracks { .. }
+                    ) {
                         self.open = false;
                     }
                     outcome
@@ -201,12 +255,17 @@ impl SearchPopup {
                     self.open = false;
                     return KeyOutcome::Play(track);
                 }
-                Some(Entry::Album(album)) => {
-                    self.album = Some(AlbumView {
-                        album: album.clone(),
-                        tracks: AlbumTracks::Due(now),
+                Some(Entry::Artist(artist)) => {
+                    self.views.push(View::Artist(ArtistView {
+                        artist: artist.clone(),
+                        top_tracks: Pending::Due(Some(now)),
+                        albums: Pending::Due(Some(now)),
                         selected: 0,
-                    });
+                    }));
+                }
+                Some(Entry::Album(album)) => {
+                    let view = AlbumView::new(album.clone(), now);
+                    self.views.push(View::Album(view));
                 }
                 Some(Entry::Track(_)) | None => {}
             },
@@ -290,19 +349,54 @@ impl SearchPopup {
         self.results = match result {
             Ok(tracks) => Results::Loaded {
                 tracks,
-                albums: Albums::Due(None),
+                artists: Pending::Due(None),
+                albums: Pending::Due(None),
             },
             Err(error) => Results::Failed(error.to_string()),
         };
     }
 
+    /// The query whose Artists are to be asked for now, if any.
+    pub fn due_artist_search(&self, now: Instant) -> Option<&str> {
+        match &self.results {
+            Results::Loaded { artists, .. } if artists.is_due(now) => Some(&self.searched),
+            _ => None,
+        }
+    }
+
+    /// Records that the Artists of the shown search were asked for.
+    pub fn artist_search_sent(&mut self) -> SearchId {
+        if let Results::Loaded { artists, .. } = &mut self.results {
+            *artists = Pending::Sent;
+        }
+        self.latest
+    }
+
+    /// Records that the Artists of the shown search must wait until
+    /// `until`.
+    pub fn artist_search_postponed(&mut self, until: Instant) {
+        if let Results::Loaded { artists, .. } = &mut self.results {
+            *artists = Pending::Due(Some(until));
+        }
+    }
+
+    pub fn receive_artists(
+        &mut self,
+        search: SearchId,
+        result: Result<Vec<Artist>, deezer::Error>,
+    ) {
+        if search != self.latest {
+            return;
+        }
+        if let Results::Loaded { artists, .. } = &mut self.results {
+            artists.receive(result);
+        }
+    }
+
     /// The query whose Albums are to be asked for now, if any.
     pub fn due_album_search(&self, now: Instant) -> Option<&str> {
         match &self.results {
-            Results::Loaded {
-                albums: Albums::Due(due),
-                ..
-            } if due.is_none_or(|due| due <= now) => Some(&self.searched),
+            Results::Loaded { albums, .. } if albums.is_due(now) => Some(&self.searched),
             _ => None,
         }
     }
@@ -310,7 +404,7 @@ impl SearchPopup {
     /// Records that the Albums of the shown search were asked for.
     pub fn album_search_sent(&mut self) -> SearchId {
         if let Results::Loaded { albums, .. } = &mut self.results {
-            *albums = Albums::Sent;
+            *albums = Pending::Sent;
         }
         self.latest
     }
@@ -318,7 +412,7 @@ impl SearchPopup {
     /// Records that the Albums of the shown search must wait until `until`.
     pub fn album_search_postponed(&mut self, until: Instant) {
         if let Results::Loaded { albums, .. } = &mut self.results {
-            *albums = Albums::Due(Some(until));
+            *albums = Pending::Due(Some(until));
         }
     }
 
@@ -326,47 +420,133 @@ impl SearchPopup {
         if search != self.latest {
             return;
         }
-        if let Results::Loaded { albums, .. } = &mut self.results
-            && matches!(albums, Albums::Sent)
+        if let Results::Loaded { albums, .. } = &mut self.results {
+            albums.receive(result);
+        }
+    }
+
+    /// The opened Artist, under an Album opened from it or not.
+    fn artist_view(&self) -> Option<&ArtistView> {
+        self.views.iter().find_map(|view| match view {
+            View::Artist(view) => Some(view),
+            View::Album(_) => None,
+        })
+    }
+
+    fn artist_view_mut(&mut self) -> Option<&mut ArtistView> {
+        self.views.iter_mut().find_map(|view| match view {
+            View::Artist(view) => Some(view),
+            View::Album(_) => None,
+        })
+    }
+
+    /// The opened Artist whose Top Tracks are to be asked for now, if any.
+    pub fn due_top_tracks(&self, now: Instant) -> Option<u64> {
+        let view = self.artist_view()?;
+        view.top_tracks.is_due(now).then_some(view.artist.id)
+    }
+
+    /// Records that the Top Tracks of the opened Artist were asked for.
+    pub fn top_tracks_sent(&mut self) {
+        if let Some(view) = self.artist_view_mut() {
+            view.top_tracks = Pending::Sent;
+        }
+    }
+
+    /// Records that the Top Tracks of the opened Artist must wait until
+    /// `until`.
+    pub fn top_tracks_postponed(&mut self, until: Instant) {
+        if let Some(view) = self.artist_view_mut() {
+            view.top_tracks = Pending::Due(Some(until));
+        }
+    }
+
+    /// Shows the Top Tracks of Artist `artist_id`, if it is still the one
+    /// open and waiting for them.
+    pub fn receive_top_tracks(
+        &mut self,
+        artist_id: u64,
+        result: Result<Vec<Track>, deezer::Error>,
+    ) {
+        if let Some(view) = self.artist_view_mut()
+            && view.artist.id == artist_id
         {
-            *albums = match result {
-                Ok(found) => Albums::Loaded(found),
-                Err(error) => Albums::Failed(error.to_string()),
-            };
+            view.top_tracks.receive(result);
+        }
+    }
+
+    /// The opened Artist whose Albums are to be asked for now, if any.
+    pub fn due_artist_albums(&self, now: Instant) -> Option<&Artist> {
+        let view = self.artist_view()?;
+        view.albums.is_due(now).then_some(&view.artist)
+    }
+
+    /// Records that the Albums of the opened Artist were asked for.
+    pub fn artist_albums_sent(&mut self) {
+        if let Some(view) = self.artist_view_mut() {
+            view.albums = Pending::Sent;
+        }
+    }
+
+    /// Records that the Albums of the opened Artist must wait until
+    /// `until`.
+    pub fn artist_albums_postponed(&mut self, until: Instant) {
+        if let Some(view) = self.artist_view_mut() {
+            view.albums = Pending::Due(Some(until));
+        }
+    }
+
+    /// Shows the Albums of Artist `artist_id`, if it is still the one open
+    /// and waiting for them.
+    pub fn receive_artist_albums(
+        &mut self,
+        artist_id: u64,
+        result: Result<Vec<Album>, deezer::Error>,
+    ) {
+        if let Some(view) = self.artist_view_mut()
+            && view.artist.id == artist_id
+        {
+            view.albums.receive(result);
+        }
+    }
+
+    /// The opened Album, on top of the views.
+    fn album_view_mut(&mut self) -> Option<&mut AlbumView> {
+        match self.views.last_mut()? {
+            View::Album(view) => Some(view),
+            View::Artist(_) => None,
         }
     }
 
     /// The opened Album whose Tracks are to be asked for now, if any.
     pub fn due_album(&self, now: Instant) -> Option<u64> {
-        let view = self.album.as_ref()?;
-        matches!(view.tracks, AlbumTracks::Due(due) if due <= now).then_some(view.album.id)
+        let Some(View::Album(view)) = self.views.last() else {
+            return None;
+        };
+        view.tracks.is_due(now).then_some(view.album.id)
     }
 
     /// Records that the Tracks of the due Album were asked for.
     pub fn album_sent(&mut self) {
-        if let Some(view) = &mut self.album {
-            view.tracks = AlbumTracks::Sent;
+        if let Some(view) = self.album_view_mut() {
+            view.tracks = Pending::Sent;
         }
     }
 
     /// Records that the Tracks of the due Album must wait until `until`.
     pub fn album_postponed(&mut self, until: Instant) {
-        if let Some(view) = &mut self.album {
-            view.tracks = AlbumTracks::Due(until);
+        if let Some(view) = self.album_view_mut() {
+            view.tracks = Pending::Due(Some(until));
         }
     }
 
     /// Shows the Tracks of Album `album_id`, if it is still the one open
     /// and waiting for them.
     pub fn receive_album(&mut self, album_id: u64, result: Result<Vec<Track>, deezer::Error>) {
-        if let Some(view) = &mut self.album
+        if let Some(view) = self.album_view_mut()
             && view.album.id == album_id
-            && matches!(view.tracks, AlbumTracks::Sent)
         {
-            view.tracks = match result {
-                Ok(tracks) => AlbumTracks::Loaded(tracks),
-                Err(error) => AlbumTracks::Failed(error.to_string()),
-            };
+            view.tracks.receive(result);
         }
     }
 
@@ -377,16 +557,23 @@ impl SearchPopup {
             Results::Loaded { tracks, .. } => tracks.as_mut_slice(),
             _ => &mut [],
         };
-        let in_album = match &mut self.album {
-            Some(AlbumView {
-                tracks: AlbumTracks::Loaded(tracks),
-                ..
-            }) => tracks.as_mut_slice(),
-            _ => &mut [],
-        };
+        let in_views = self.views.iter_mut().flat_map(|view| {
+            let tracks = match view {
+                View::Artist(ArtistView {
+                    top_tracks: Pending::Loaded(tracks),
+                    ..
+                })
+                | View::Album(AlbumView {
+                    tracks: Pending::Loaded(tracks),
+                    ..
+                }) => tracks.as_mut_slice(),
+                _ => &mut [],
+            };
+            tracks.iter_mut()
+        });
         for track in in_results
             .iter_mut()
-            .chain(in_album.iter_mut())
+            .chain(in_views)
             .filter(|track| track.id == track_id)
         {
             track.playable = false;
@@ -415,9 +602,10 @@ impl SearchPopup {
             ));
         let inner = block.inner(popup);
         frame.render_widget(block, popup);
-        if let Some(view) = &self.album {
-            view.render(frame, inner);
-            return;
+        match self.views.last() {
+            Some(View::Artist(view)) => return view.render(frame, inner),
+            Some(View::Album(view)) => return view.render(frame, inner),
+            None => {}
         }
 
         let [field, _, results] = Layout::vertical([
@@ -453,8 +641,12 @@ impl SearchPopup {
                 .iter()
                 .flat_map(|&(name, details)| skeleton_card(name, details))
                 .collect(),
-            Results::Loaded { tracks, albums } => {
-                self.render_loaded(frame, area, tracks, albums);
+            Results::Loaded {
+                tracks,
+                artists,
+                albums,
+            } => {
+                self.render_loaded(frame, area, tracks, artists, albums);
                 return;
             }
             Results::Failed(message) => vec![Line::styled(
@@ -475,68 +667,178 @@ impl SearchPopup {
         frame.render_widget(Paragraph::new(lines), area);
     }
 
-    /// The Tracks, then the Albums, each under a heading.
-    fn render_loaded(&self, frame: &mut Frame, area: Rect, tracks: &[Track], albums: &Albums) {
-        let mut lines = vec![heading("Tracks")];
-        let mut selection_end = 0;
-        if tracks.is_empty() {
-            lines.push(empty_section("Tracks", &self.searched));
-        }
-        for (index, track) in tracks.iter().enumerate() {
-            let selected = index == self.selected;
-            lines.extend(track_card(track, selected));
-            if selected {
-                selection_end = lines.len();
-            }
-        }
-        lines.extend([Line::default(), heading("Albums")]);
-        match albums {
-            Albums::Due(_) | Albums::Sent => {
-                let (name, details) = SKELETON_WIDTHS[0];
-                lines.extend(skeleton_card(name, details));
-            }
-            Albums::Loaded(albums) if albums.is_empty() => {
-                lines.push(empty_section("Albums", &self.searched));
-            }
-            Albums::Loaded(albums) => {
-                for (index, album) in albums.iter().enumerate() {
-                    let selected = tracks.len() + index == self.selected;
-                    lines.extend(album_card(album, selected));
-                    if selected {
-                        selection_end = lines.len();
-                    }
-                }
-            }
-            Albums::Failed(message) => lines.push(Line::styled(
-                format!("{CARD_MARGIN}Albums could not be found. {message}"),
-                theme::dimmed(),
-            )),
-        }
-        frame.render_widget(scrolled_to(lines, selection_end, area), area);
+    /// The Tracks, then the Artists, then the Albums, each under a heading.
+    fn render_loaded(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        tracks: &[Track],
+        artists: &Pending<Vec<Artist>>,
+        albums: &Pending<Vec<Album>>,
+    ) {
+        let mut list = SectionList::new(self.selected, &self.searched);
+        list.section("Tracks", &Pending::Loaded(tracks), track_card);
+        list.section("Artists", artists, artist_card);
+        list.section("Albums", albums, album_card);
+        list.render(frame, area);
     }
 }
 
-/// What an opened Album makes of a key.
-enum AlbumKey {
-    /// Back to the results.
+/// Sections of two-line cards under headings, with one selection running
+/// through all of them.
+struct SectionList<'a> {
+    lines: Vec<Line<'static>>,
+    selected: usize,
+    /// Index of the first card of the next section.
+    next_index: usize,
+    /// The line after the selected card.
+    selection_end: usize,
+    searched: &'a str,
+}
+
+impl<'a> SectionList<'a> {
+    fn new(selected: usize, searched: &'a str) -> Self {
+        Self {
+            lines: Vec::new(),
+            selected,
+            next_index: 0,
+            selection_end: 0,
+            searched,
+        }
+    }
+
+    fn section<T, L: AsRef<[T]>>(
+        &mut self,
+        name: &'static str,
+        items: &Pending<L>,
+        card: impl Fn(&T, bool) -> [Line<'static>; 2],
+    ) {
+        if !self.lines.is_empty() {
+            self.lines.push(Line::default());
+        }
+        self.lines.push(heading(name));
+        match items {
+            Pending::Due(_) | Pending::Sent => {
+                let (name, details) = SKELETON_WIDTHS[0];
+                self.lines.extend(skeleton_card(name, details));
+            }
+            Pending::Loaded(items) if items.as_ref().is_empty() => {
+                self.lines.push(empty_section(name, self.searched));
+            }
+            Pending::Loaded(items) => {
+                for item in items.as_ref() {
+                    let selected = self.next_index == self.selected;
+                    self.lines.extend(card(item, selected));
+                    if selected {
+                        self.selection_end = self.lines.len();
+                    }
+                    self.next_index += 1;
+                }
+            }
+            Pending::Failed(message) => self.lines.push(Line::styled(
+                format!("{CARD_MARGIN}{name} could not be found. {message}"),
+                theme::dimmed(),
+            )),
+        }
+    }
+
+    fn render(self, frame: &mut Frame, area: Rect) {
+        frame.render_widget(scrolled_to(self.lines, self.selection_end, area), area);
+    }
+}
+
+/// What an opened Artist or Album makes of a key.
+enum ViewKey {
+    /// Back to what it was opened from.
     Back,
+    /// Opens this Album over it.
+    Open(Album),
     Outcome(KeyOutcome),
 }
 
-impl AlbumView {
-    fn handle_key(&mut self, key: KeyEvent) -> AlbumKey {
-        let tracks = match &self.tracks {
-            AlbumTracks::Loaded(tracks) => tracks.as_slice(),
-            _ => &[],
-        };
+impl ArtistView {
+    /// What Enter does to the selected entry.
+    fn enter_action(&self) -> &'static str {
+        if self.selected < self.top_tracks.loaded().len() {
+            "Play"
+        } else {
+            "Open"
+        }
+    }
+
+    fn handle_key(&mut self, key: KeyEvent) -> ViewKey {
+        let top_tracks = self.top_tracks.loaded();
+        let albums = self.albums.loaded();
         match key.code {
-            KeyCode::Esc => return AlbumKey::Back,
+            KeyCode::Esc => return ViewKey::Back,
+            KeyCode::Enter => {
+                if let Some(track) = top_tracks.get(self.selected) {
+                    if track.playable {
+                        return ViewKey::Outcome(KeyOutcome::PlayTopTracks {
+                            tracks: top_tracks.to_vec(),
+                            start: self.selected,
+                        });
+                    }
+                } else if let Some(album) = albums.get(self.selected - top_tracks.len()) {
+                    return ViewKey::Open(album.clone());
+                }
+            }
+            KeyCode::Char('s') => {
+                if let Some(start) = top_tracks.iter().position(|track| track.playable) {
+                    return ViewKey::Outcome(KeyOutcome::PlayTopTracks {
+                        tracks: top_tracks.to_vec(),
+                        start,
+                    });
+                }
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if self.selected + 1 < top_tracks.len() + albums.len() {
+                    self.selected += 1;
+                }
+            }
+            KeyCode::Up | KeyCode::Char('k') => self.selected = self.selected.saturating_sub(1),
+            _ => return ViewKey::Outcome(KeyOutcome::Ignored),
+        }
+        ViewKey::Outcome(KeyOutcome::Handled)
+    }
+
+    /// The Artist's name and details, then their Top Tracks, then their
+    /// Albums.
+    fn render(&self, frame: &mut Frame, area: Rect) {
+        let [header, _, list_area] = Layout::vertical([
+            Constraint::Length(CARD_HEIGHT),
+            Constraint::Length(1),
+            Constraint::Fill(1),
+        ])
+        .areas(area);
+        let [name, details] = artist_card(&self.artist, false);
+        frame.render_widget(Paragraph::new(vec![name, details]), header);
+        let mut list = SectionList::new(self.selected, &self.artist.name);
+        list.section("Top Tracks", &self.top_tracks, track_card);
+        list.section("Albums", &self.albums, album_card);
+        list.render(frame, list_area);
+    }
+}
+
+impl AlbumView {
+    fn new(album: Album, now: Instant) -> Self {
+        Self {
+            album,
+            tracks: Pending::Due(Some(now)),
+            selected: 0,
+        }
+    }
+
+    fn handle_key(&mut self, key: KeyEvent) -> ViewKey {
+        let tracks = self.tracks.loaded();
+        match key.code {
+            KeyCode::Esc => return ViewKey::Back,
             KeyCode::Enter
                 if tracks
                     .get(self.selected)
                     .is_some_and(|track| track.playable) =>
             {
-                return AlbumKey::Outcome(KeyOutcome::PlayAlbum {
+                return ViewKey::Outcome(KeyOutcome::PlayAlbum {
                     tracks: tracks.to_vec(),
                     start: self.selected,
                 });
@@ -548,9 +850,9 @@ impl AlbumView {
             }
             KeyCode::Up | KeyCode::Char('k') => self.selected = self.selected.saturating_sub(1),
             KeyCode::Enter => {}
-            _ => return AlbumKey::Outcome(KeyOutcome::Ignored),
+            _ => return ViewKey::Outcome(KeyOutcome::Ignored),
         }
-        AlbumKey::Outcome(KeyOutcome::Handled)
+        ViewKey::Outcome(KeyOutcome::Handled)
     }
 
     /// The Album's name and details, then its Tracks in order.
@@ -564,15 +866,15 @@ impl AlbumView {
         let [name, details] = album_card(&self.album, false);
         frame.render_widget(Paragraph::new(vec![name, details]), header);
         let lines = match &self.tracks {
-            AlbumTracks::Due(_) | AlbumTracks::Sent => SKELETON_WIDTHS
+            Pending::Due(_) | Pending::Sent => SKELETON_WIDTHS
                 .iter()
                 .flat_map(|&(name, details)| skeleton_card(name, details))
                 .collect(),
-            AlbumTracks::Failed(message) => vec![Line::styled(
+            Pending::Failed(message) => vec![Line::styled(
                 format!("{CARD_MARGIN}{message}"),
                 theme::dimmed(),
             )],
-            AlbumTracks::Loaded(tracks) => {
+            Pending::Loaded(tracks) => {
                 let lines: Vec<_> = tracks
                     .iter()
                     .enumerate()
@@ -610,7 +912,7 @@ fn empty_section(kind: &str, searched: &str) -> Line<'static> {
 pub(super) const CARD_HEIGHT: u16 = 2;
 
 /// Two lines: the name in bold, then the Artist, Album and duration dimmed.
-pub(super) fn track_card(track: &Track, selected: bool) -> [Line<'_>; 2] {
+pub(super) fn track_card(track: &Track, selected: bool) -> [Line<'static>; 2] {
     let details = format!(
         "{} · {} · {}",
         track.artist,
@@ -631,9 +933,23 @@ fn album_track_card(number: usize, track: &Track, selected: bool) -> [Line<'stat
     )
 }
 
+/// The Artist, then the Track count and year of release when they are known.
 fn album_card(album: &Album, selected: bool) -> [Line<'static>; 2] {
-    let details = format!("{} · {} Tracks", album.artist, album.track_count);
+    let details = [
+        Some(album.artist.clone()),
+        album.track_count.map(|count| format!("{count} Tracks")),
+        album.year.map(|year| year.to_string()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
     card(album.title.clone(), details, selected, true)
+}
+
+fn artist_card(artist: &Artist, selected: bool) -> [Line<'static>; 2] {
+    let details = format!("{} Albums", artist.album_count);
+    card(artist.name.clone(), details, selected, true)
 }
 
 /// A Track known not to play is dimmed whole.

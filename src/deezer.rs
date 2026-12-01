@@ -22,7 +22,8 @@ pub use stream_key::{
     WebPlayer, key_from_bundle,
 };
 
-/// Requests allowed to Deezer in any `RATE_LIMIT_WINDOW`.
+/// Requests allowed to each Deezer upstream budget in any
+/// `RATE_LIMIT_WINDOW`.
 const RATE_LIMIT_REQUESTS: usize = 10;
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(10);
 
@@ -66,7 +67,17 @@ pub struct Album {
     pub id: u64,
     pub title: String,
     pub artist: String,
-    pub track_count: u32,
+    /// Unknown when the Album is listed for its Artist.
+    pub track_count: Option<u32>,
+    /// The year of release, when it was listed with it.
+    pub year: Option<u16>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Artist {
+    pub id: u64,
+    pub name: String,
+    pub album_count: u32,
 }
 
 #[derive(Debug)]
@@ -274,7 +285,14 @@ pub struct Deezer {
     stream_keys: StreamKeys,
     max_quality: Quality,
     clock: Arc<dyn Clock>,
+    /// The private web API and the media service, which see the Listener's
+    /// account: the surface that could get it blocked (ADR 0002).
     rate_limiter: Mutex<RateLimiter>,
+    /// The official public API: unauthenticated catalogue browsing, which
+    /// Deezer meters per address at 50 requests every 5 seconds. Limited
+    /// on its own so that browsing the catalogue does not hold back
+    /// playback and Listens, while staying far below that quota.
+    catalogue_rate_limiter: Mutex<RateLimiter>,
 }
 
 impl Deezer {
@@ -287,6 +305,10 @@ impl Deezer {
             max_quality: Quality::default(),
             clock,
             rate_limiter: Mutex::new(RateLimiter::new(RATE_LIMIT_REQUESTS, RATE_LIMIT_WINDOW)),
+            catalogue_rate_limiter: Mutex::new(RateLimiter::new(
+                RATE_LIMIT_REQUESTS,
+                RATE_LIMIT_WINDOW,
+            )),
         }
     }
 
@@ -304,7 +326,7 @@ impl Deezer {
         &self,
         query: &str,
     ) -> Result<impl Future<Output = Result<Vec<Track>, Error>> + Send + 'static, RateLimited> {
-        self.take_request_slots(1)?;
+        self.take_catalogue_slot()?;
         Ok(self.public_api.search_tracks(query))
     }
 
@@ -313,8 +335,36 @@ impl Deezer {
         &self,
         query: &str,
     ) -> Result<impl Future<Output = Result<Vec<Album>, Error>> + Send + 'static, RateLimited> {
-        self.take_request_slots(1)?;
+        self.take_catalogue_slot()?;
         Ok(self.public_api.search_albums(query))
+    }
+
+    /// Searches the catalogue for Artists.
+    pub fn search_artists(
+        &self,
+        query: &str,
+    ) -> Result<impl Future<Output = Result<Vec<Artist>, Error>> + Send + 'static, RateLimited>
+    {
+        self.take_catalogue_slot()?;
+        Ok(self.public_api.search_artists(query))
+    }
+
+    /// The Top Tracks of Artist `artist_id`, most popular first.
+    pub fn top_tracks(
+        &self,
+        artist_id: u64,
+    ) -> Result<impl Future<Output = Result<Vec<Track>, Error>> + Send + 'static, RateLimited> {
+        self.take_catalogue_slot()?;
+        Ok(self.public_api.top_tracks(artist_id))
+    }
+
+    /// The Albums of `artist`, newest first.
+    pub fn artist_albums(
+        &self,
+        artist: &Artist,
+    ) -> Result<impl Future<Output = Result<Vec<Album>, Error>> + Send + 'static, RateLimited> {
+        self.take_catalogue_slot()?;
+        Ok(self.public_api.artist_albums(artist))
     }
 
     /// The Tracks of Album `album_id`, in order.
@@ -322,7 +372,7 @@ impl Deezer {
         &self,
         album_id: u64,
     ) -> Result<impl Future<Output = Result<Vec<Track>, Error>> + Send + 'static, RateLimited> {
-        self.take_request_slots(1)?;
+        self.take_catalogue_slot()?;
         Ok(self.public_api.album_tracks(album_id))
     }
 
@@ -398,6 +448,15 @@ impl Deezer {
     {
         self.take_request_slots(1)?;
         Ok(self.private_api.mix(session, seed_id))
+    }
+
+    /// Takes a slot of the public API's own budget.
+    fn take_catalogue_slot(&self) -> Result<(), RateLimited> {
+        self.catalogue_rate_limiter
+            .lock()
+            .expect("rate limiter lock poisoned")
+            .acquire(self.clock.now(), 1)
+            .map_err(|retry_after| RateLimited { retry_after })
     }
 
     /// Takes `requests` slots at once, or none.

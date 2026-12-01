@@ -5,7 +5,10 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use super::{Album, Error, Track};
+use super::{Album, Artist, Error, Track};
+
+/// How many Top Tracks an Artist is shown with, and plays when started.
+const TOP_TRACKS: u32 = 10;
 
 pub struct PublicApi {
     http: reqwest::Client,
@@ -54,6 +57,66 @@ impl PublicApi {
                 .into_result()?
                 .into_iter()
                 .map(AlbumSummaryRecord::into_album)
+                .collect())
+        }
+    }
+
+    pub fn search_artists(
+        &self,
+        query: &str,
+    ) -> impl Future<Output = Result<Vec<Artist>, Error>> + Send + 'static {
+        let request = self
+            .http
+            .get(format!("{}/search/artist", self.base_url))
+            .query(&[("q", query)]);
+        async move {
+            let response: ListResponse<ArtistSummaryRecord> =
+                request.send().await?.error_for_status()?.json().await?;
+            Ok(response
+                .into_result()?
+                .into_iter()
+                .map(ArtistSummaryRecord::into_artist)
+                .collect())
+        }
+    }
+
+    /// The Top Tracks of Artist `artist_id`, most popular first.
+    pub fn top_tracks(
+        &self,
+        artist_id: u64,
+    ) -> impl Future<Output = Result<Vec<Track>, Error>> + Send + 'static {
+        let request = self
+            .http
+            .get(format!("{}/artist/{artist_id}/top", self.base_url))
+            .query(&[("limit", TOP_TRACKS)]);
+        async move {
+            let response: ListResponse<TrackRecord> =
+                request.send().await?.error_for_status()?.json().await?;
+            Ok(response
+                .into_result()?
+                .into_iter()
+                .map(TrackRecord::into_track)
+                .collect())
+        }
+    }
+
+    /// The Albums of `artist`, newest first. They are listed without their
+    /// Artist, which the caller knows.
+    pub fn artist_albums(
+        &self,
+        artist: &Artist,
+    ) -> impl Future<Output = Result<Vec<Album>, Error>> + Send + 'static {
+        let request = self
+            .http
+            .get(format!("{}/artist/{}/albums", self.base_url, artist.id));
+        let artist_name = artist.name.clone();
+        async move {
+            let response: ListResponse<ArtistAlbumRecord> =
+                request.send().await?.error_for_status()?.json().await?;
+            Ok(response
+                .into_result()?
+                .into_iter()
+                .map(|record| record.into_album(&artist_name))
                 .collect())
         }
     }
@@ -158,7 +221,48 @@ impl AlbumSummaryRecord {
             id: self.id,
             title: self.title,
             artist: self.artist.name,
-            track_count: self.nb_tracks,
+            track_count: Some(self.nb_tracks),
+            year: None,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ArtistSummaryRecord {
+    id: u64,
+    name: String,
+    nb_album: u32,
+}
+
+impl ArtistSummaryRecord {
+    fn into_artist(self) -> Artist {
+        Artist {
+            id: self.id,
+            name: self.name,
+            album_count: self.nb_album,
+        }
+    }
+}
+
+/// An Album as listed for its Artist: without the Artist or its Track count.
+#[derive(Deserialize)]
+struct ArtistAlbumRecord {
+    id: u64,
+    title: String,
+    /// `YYYY-MM-DD`.
+    release_date: Option<String>,
+}
+
+impl ArtistAlbumRecord {
+    fn into_album(self, artist: &str) -> Album {
+        Album {
+            id: self.id,
+            title: self.title,
+            artist: artist.to_owned(),
+            track_count: None,
+            year: self
+                .release_date
+                .and_then(|date| date.get(..4)?.parse().ok()),
         }
     }
 }

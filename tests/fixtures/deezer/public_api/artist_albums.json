@@ -1,0 +1,35 @@
+{
+  "data": [
+    {
+      "id": 6575789,
+      "title": "Random Access Memories",
+      "genre_id": 113,
+      "fans": 890285,
+      "release_date": "2013-05-17",
+      "record_type": "album",
+      "explicit_lyrics": false,
+      "type": "album"
+    },
+    {
+      "id": 302127,
+      "title": "Discovery",
+      "genre_id": 106,
+      "fans": 346495,
+      "release_date": "2001-03-07",
+      "record_type": "album",
+      "explicit_lyrics": false,
+      "type": "album"
+    },
+    {
+      "id": 301775,
+      "title": "Homework",
+      "genre_id": 113,
+      "fans": 175422,
+      "release_date": "1997-01-16",
+      "record_type": "album",
+      "explicit_lyrics": false,
+      "type": "album"
+    }
+  ],
+  "total": 3
+}

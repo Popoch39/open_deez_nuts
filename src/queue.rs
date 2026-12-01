@@ -16,6 +16,9 @@ pub enum Source {
     Track(Track),
     /// An Album, started from one of its Tracks: the Tracks after it follow.
     Album { tracks: Vec<Track> },
+    /// An Artist's Top Tracks, started from one of them: the Tracks after it
+    /// follow.
+    TopTracks { tracks: Vec<Track> },
     /// A Mix seeded by `seed`.
     Mix { seed: Track },
 }
@@ -49,6 +52,16 @@ impl Queue {
         }
     }
 
+    /// Top Tracks `tracks` from the one at `start` onward, that Track itself
+    /// excepted since it is the one to play now.
+    pub fn top_tracks(tracks: Vec<Track>, start: usize) -> Self {
+        Self {
+            seen: tracks.iter().map(|track| track.id).collect(),
+            upcoming: tracks.iter().skip(start + 1).cloned().collect(),
+            source: Source::TopTracks { tracks },
+        }
+    }
+
     pub fn source(&self) -> &Source {
         &self.source
     }
@@ -77,7 +90,7 @@ impl Queue {
     /// The Track that comes before Track `track_id` in the source's own
     /// order, when the source has one.
     pub fn preceding(&self, track_id: u64) -> Option<&Track> {
-        let Source::Album { tracks } = &self.source else {
+        let (Source::Album { tracks } | Source::TopTracks { tracks }) = &self.source else {
             return None;
         };
         let position = tracks.iter().position(|track| track.id == track_id)?;
@@ -89,7 +102,9 @@ impl Queue {
     pub fn wants_mix(&self) -> bool {
         match self.source {
             Source::Mix { .. } => self.upcoming.len() < MIX_LOW_WATER,
-            Source::Track(_) | Source::Album { .. } => self.upcoming.is_empty(),
+            Source::Track(_) | Source::Album { .. } | Source::TopTracks { .. } => {
+                self.upcoming.is_empty()
+            }
         }
     }
 

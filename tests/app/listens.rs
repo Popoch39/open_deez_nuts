@@ -363,12 +363,12 @@ fn a_report_that_cannot_reach_deezer_does_not_interrupt_playback() {
 #[test]
 fn a_listen_beyond_the_rate_limit_waits_for_its_turn_instead_of_being_dropped() {
     let mut harness = Harness::launch();
-    serve_track(&harness);
+    serve_track_and_mix(&harness);
     accept_listens(&harness);
     play_first_result(&mut harness);
-    // Sign-in, the search (Tracks and Albums), the Track's media and the
-    // Mix took 7 requests; the Listen of the Track replaced and the media of
-    // the one replacing it use up the window.
+    // Sign-in, the Track's media, its Mix and the media of the Mix's first
+    // Track took 7 requests; the media of the Track replacing it and the
+    // Listen of the one replaced use up the window.
     harness.advance(Duration::from_secs(1));
     play_first_result_again(&mut harness);
     harness.advance(Duration::from_secs(2));
