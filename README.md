@@ -72,11 +72,25 @@ Queue runs out, a Mix picks up where it ended.
   with half blocks.
 - A [Nerd Font](https://www.nerdfonts.com/) set as the terminal font. Icons
   have no ASCII fallback.
-- A Rust toolchain (`cargo`) and the ALSA headers (`alsa-lib` /
-  `libasound2-dev`).
+- To build from source only: a Rust toolchain (`cargo`) and the ALSA headers
+  (`alsa-lib` / `libasound2-dev`).
 - Linux is the only tested platform.
 
 ## Install
+
+On Linux (x86_64 or aarch64), the install script downloads the latest release
+binary, checks its SHA-256 and puts it in `~/.local/bin`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Popoch39/open_deez_nuts/main/install.sh | sh
+```
+
+Set `ODN_INSTALL_DIR` to install elsewhere, or `ODN_VERSION` (e.g. `v0.1.0`)
+to pick a release. The binary needs the ALSA library at runtime (`alsa-lib` /
+`libasound2`), installed on almost every desktop Linux. The archives are also
+on the [releases page](https://github.com/Popoch39/open_deez_nuts/releases).
+
+Or build it from source, which needs a Rust toolchain and the ALSA headers:
 
 ```sh
 cargo install --git https://github.com/Popoch39/open_deez_nuts odn
@@ -155,6 +169,9 @@ cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
+
+Pushing a tag `vX.Y.Z` matching the version in `Cargo.toml` builds the Linux
+binaries and publishes them as a GitHub release.
 
 The tests never reach Deezer and need no ARL: they drive the application
 headlessly against recorded responses in `tests/fixtures/deezer/`.
