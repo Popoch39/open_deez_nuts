@@ -1,0 +1,130 @@
+{
+  "error": [],
+  "results": {
+    "data": [
+      {
+        "SNG_ID": "2503274",
+        "SNG_TITLE": "The Logical Song",
+        "VERSION": "",
+        "ART_ID": "3128",
+        "ART_NAME": "Supertramp",
+        "ALB_ID": "246049",
+        "ALB_TITLE": "The Very Best Of Supertramp",
+        "ALB_PICTURE": "6e982953fde60522577ef2958a17faa2",
+        "DURATION": "252",
+        "DATE_ADD": 1629108567,
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/c/c/c/0/ccc7ae19822b2bbfc23e3cbcb8b47660.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "477950852",
+        "SNG_TITLE": "Another Brick In The Wall, Pt. 2",
+        "VERSION": "(2011 Remastered Version)",
+        "ART_ID": "860",
+        "ART_NAME": "Pink Floyd",
+        "ALB_ID": "59854962",
+        "ALB_TITLE": "The Wall (Remastered)",
+        "ALB_PICTURE": "8f7ff24dbbb77f281bf7f7ae0be72c0c",
+        "DURATION": "228",
+        "DATE_ADD": 1629108656,
+        "STATUS": 3,
+        "RIGHTS": {},
+        "MEDIA": [],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "FALLBACK": {
+          "SNG_ID": "116914284",
+          "SNG_TITLE": "Another Brick in the Wall, Pt. 2",
+          "VERSION": "",
+          "ART_ID": "860",
+          "ART_NAME": "Pink Floyd",
+          "ALB_ID": "12114260",
+          "ALB_TITLE": "Echoes: The Best of Pink Floyd",
+          "ALB_PICTURE": "af7adc3c0ce592bebcfc9651cb37caed",
+          "DURATION": "241",
+          "STATUS": 1,
+          "RIGHTS": {
+            "STREAM_ADS_AVAILABLE": true,
+            "STREAM_ADS": "2000-01-01",
+            "STREAM_SUB_AVAILABLE": true,
+            "STREAM_SUB": "2000-01-01"
+          },
+          "MEDIA": [
+            {
+              "TYPE": "preview",
+              "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/c/b/c/0/cbcc350102b0dc0a60503b9390b8ab1a.mp3?hdnea=REDACTED"
+            }
+          ],
+          "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+          "TRACK_TOKEN_EXPIRE": 0,
+          "__TYPE__": "song"
+        },
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "2509817",
+        "SNG_TITLE": "Video Killed The Radio Star",
+        "VERSION": "",
+        "ART_ID": "149264",
+        "ART_NAME": "The Buggles",
+        "ALB_ID": "246560",
+        "ALB_TITLE": "The Age Of Plastic",
+        "ALB_PICTURE": "439a6dac5585b1d5adfa7af05ae5f205",
+        "DURATION": "253",
+        "DATE_ADD": 1629114673,
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/a/e/2/0/ae23a044946a43162cf63347440b3b3e.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "911477942",
+        "SNG_TITLE": "Désolé pour hier soir XXV",
+        "VERSION": "(Remix 2020)",
+        "ART_ID": "457",
+        "ART_NAME": "Tryo",
+        "ALB_ID": "137776892",
+        "ALB_TITLE": "Désolé pour hier soir XXV (Remix 2020)",
+        "ALB_PICTURE": "d41d8cd98f00b204e9800998ecf8427e",
+        "DURATION": "205",
+        "DATE_ADD": 1629135541,
+        "STATUS": 3,
+        "RIGHTS": {},
+        "MEDIA": [],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      }
+    ],
+    "count": 4,
+    "total": 4,
+    "filtered_count": 0,
+    "checksum": "6c9e31657fbdd1c43ceaebfb01b27494"
+  }
+}

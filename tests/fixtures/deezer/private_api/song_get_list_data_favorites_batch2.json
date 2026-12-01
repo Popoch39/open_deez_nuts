@@ -1,0 +1,145 @@
+{
+  "error": [],
+  "results": {
+    "data": [
+      {
+        "SNG_ID": "2263033",
+        "SNG_TITLE": "Sultans Of Swing",
+        "VERSION": "",
+        "ART_ID": "176",
+        "ART_NAME": "Dire Straits",
+        "ALB_ID": "226069",
+        "ALB_TITLE": "Dire Straits",
+        "ALB_PICTURE": "1bf2bc47623db2ec36a38be064131ce5",
+        "DURATION": "350",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/a/6/d/0/a6d79a23ede359bbfa9caf7a8e46e772.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "2514681",
+        "SNG_TITLE": "Money For Nothing",
+        "VERSION": "",
+        "ART_ID": "176",
+        "ART_NAME": "Dire Straits",
+        "ALB_ID": "246838",
+        "ALB_TITLE": "The Best Of Dire Straits & Mark Knopfler - Private Investigations",
+        "ALB_PICTURE": "0aeeab7a9ef9dcc03e3c6490f9bf822d",
+        "DURATION": "505",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/c/5/f/0/c5f865af55f5175bbf201fa4624761e9.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "136334560",
+        "SNG_TITLE": "Losing My Religion",
+        "VERSION": "",
+        "ART_ID": "129",
+        "ART_NAME": "R.E.M.",
+        "ALB_ID": "14581358",
+        "ALB_TITLE": "Out Of Time",
+        "ALB_PICTURE": "a968ed3814acb2ef8f3929b1bebcb42d",
+        "DURATION": "266",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/4/e/f/0/4ef0a38d9159a0f45d5f16399db90862.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "3089048",
+        "SNG_TITLE": "Holy Wars...The Punishment Due",
+        "VERSION": "(2004 Remix)",
+        "ART_ID": "3487",
+        "ART_NAME": "Megadeth",
+        "ALB_ID": "299180",
+        "ALB_TITLE": "Rust In Peace (2004 Remix / Expanded Edition)",
+        "ALB_PICTURE": "4fc68581b212b22a55b0d5093d766152",
+        "DURATION": "390",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/4/7/2/0/4722576f8a4eaec9f28b53ccd337f8b7.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "4007826131",
+        "SNG_TITLE": "La Chèvre",
+        "VERSION": "",
+        "ART_ID": "388973",
+        "ART_NAME": "Kaaris",
+        "ALB_ID": "977906261",
+        "ALB_TITLE": "BYAKUGAN",
+        "ALB_PICTURE": "8d19121492e303fe4ec482cd429170c0",
+        "DURATION": "160",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/b/9/9/0/b99ee7d38c80e921f275b2daafbc2b95.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      }
+    ],
+    "count": 5,
+    "total": 5,
+    "filtered_count": 0
+  }
+}

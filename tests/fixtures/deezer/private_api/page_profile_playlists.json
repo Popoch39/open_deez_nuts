@@ -1,0 +1,124 @@
+{
+  "error": [],
+  "results": {
+    "DATA": {
+      "USER": {
+        "USER_ID": "1000000001",
+        "LOVEDTRACKS_ID": "9876543210",
+        "__TYPE__": "user",
+        "_omitted_keys": [
+          "BLOG_NAME",
+          "USER_PICTURE",
+          "ACTIVATION",
+          "ONLINE",
+          "TOP_TRACK",
+          "DISPLAY_NAME"
+        ]
+      },
+      "_omitted_keys": [
+        "FOLLOW",
+        "FOLLOWING",
+        "HAS_BLOCKED",
+        "IS_BLOCKED",
+        "IS_PUBLIC",
+        "CURATOR",
+        "IS_PERSONNAL",
+        "NB_FOLLOWER",
+        "NB_FOLLOWING",
+        "UNSEEN_PLAYLISTS_COUNT"
+      ]
+    },
+    "TAB": {
+      "playlists": {
+        "data": [
+          {
+            "UNSEEN_TRACK_COUNT": 70,
+            "PARENT_USER_ID": "2000000001",
+            "PLAYLIST_ID": "3039310962",
+            "TITLE": "Metal Workout",
+            "STATUS": 0,
+            "TYPE": "0",
+            "PLAYLIST_PICTURE": "7ed26699ff7e270a2f285e2dbc992bbc",
+            "PICTURE_TYPE": "playlist",
+            "DATE_ADD": "2026-11-21 03:22:39",
+            "DATE_FAVORITE": "2026-01-02 12:07:07",
+            "NB_SONG": 80,
+            "PARENT_USERNAME": "Creator",
+            "LAST_SEEN": "2026-01-02 12:07:07",
+            "USER_ID": "2000000001",
+            "__TYPE__": "playlist"
+          },
+          {
+            "PARENT_USER_ID": "1000000001",
+            "PLAYLIST_ID": "13451699723",
+            "TITLE": "Podcast",
+            "STATUS": 0,
+            "TYPE": "0",
+            "PLAYLIST_PICTURE": "",
+            "PICTURE_TYPE": "cover",
+            "DATE_ADD": "2025-01-13 07:49:28",
+            "DATE_CREATE": "2025-01-13 07:49:28",
+            "DATE_MOD": "2025-01-13 07:49:28",
+            "NB_SONG": 0,
+            "__TYPE__": "playlist"
+          },
+          {
+            "PARENT_USER_ID": "1000000001",
+            "PLAYLIST_ID": "12025396731",
+            "TITLE": "Mon Top 2023",
+            "STATUS": 1,
+            "TYPE": "0",
+            "PLAYLIST_PICTURE": "862ab860ff69c30deeb5979db6e46b62-bec6e38cb8986f3e5b3b7bd70e154d4f-b37cb4509f1e4bb8a4a4dfa5e55c4a8c-8b1f0b018f0b77dd74f07289846b3ca3",
+            "PICTURE_TYPE": "cover",
+            "DATE_ADD": "2023-11-28 16:30:01",
+            "DATE_CREATE": "2023-11-28 16:30:01",
+            "DATE_MOD": "2024-09-01 11:33:10",
+            "NB_SONG": 87,
+            "__TYPE__": "playlist"
+          },
+          {
+            "PARENT_USER_ID": "1000000001",
+            "PLAYLIST_ID": "11349913604",
+            "TITLE": "Running",
+            "STATUS": 0,
+            "TYPE": "0",
+            "PLAYLIST_PICTURE": "8b1f0b018f0b77dd74f07289846b3ca3",
+            "PICTURE_TYPE": "cover",
+            "DATE_ADD": "2023-05-08 17:34:40",
+            "DATE_CREATE": "2023-05-08 17:34:40",
+            "DATE_MOD": "2023-05-08 18:10:27",
+            "NB_SONG": 2,
+            "__TYPE__": "playlist"
+          },
+          {
+            "UNSEEN_TRACK_COUNT": 0,
+            "PARENT_USER_ID": "2000000002",
+            "PLAYLIST_ID": "9382099262",
+            "TITLE": "Blind test 70, 80, 90, 2000, 10, 20",
+            "STATUS": 0,
+            "TYPE": "0",
+            "PLAYLIST_PICTURE": "6e982953fde60522577ef2958a17faa2-8f7ff24dbbb77f281bf7f7ae0be72c0c-e3c2c946a65b7944a8dd310ce8b96e8c-9393aec44a3c3f9ea20d2a227ffce607",
+            "PICTURE_TYPE": "cover",
+            "DATE_ADD": "2021-08-16 21:36:25",
+            "DATE_FAVORITE": "2025-01-31 09:43:02",
+            "NB_SONG": 366,
+            "PARENT_USERNAME": "Creator",
+            "LAST_SEEN": "2025-01-31 09:43:02",
+            "USER_ID": "2000000002",
+            "__TYPE__": "playlist"
+          }
+        ],
+        "count": 5,
+        "total": 5
+      },
+      "playlists_suggest": {
+        "data": [],
+        "count": 0,
+        "total": 0
+      },
+      "_omitted_keys": [
+        "top_playlists"
+      ]
+    }
+  }
+}

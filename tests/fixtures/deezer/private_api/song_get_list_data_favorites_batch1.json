@@ -1,0 +1,1105 @@
+{
+  "error": [],
+  "results": {
+    "data": [
+      {
+        "SNG_ID": "533802022",
+        "SNG_TITLE": "Self Care",
+        "VERSION": "",
+        "ART_ID": "632926",
+        "ART_NAME": "Mac Miller",
+        "ALB_ID": "69352202",
+        "ALB_TITLE": "Swimming",
+        "ALB_PICTURE": "5c5774a43a421d37f58ae170df87b9e8",
+        "DURATION": "345",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/c/f/6/0/cf63dbdf46f3193d8860d36b4b5b0dd6.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "847699482",
+        "SNG_TITLE": "Life Is Good (feat. Drake)",
+        "VERSION": "",
+        "ART_ID": "165930",
+        "ART_NAME": "Future",
+        "ALB_ID": "125628232",
+        "ALB_TITLE": "Life Is Good (feat. Drake)",
+        "ALB_PICTURE": "b37cb4509f1e4bb8a4a4dfa5e55c4a8c",
+        "DURATION": "237",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/5/6/b/0/56bc96a4528c0ee63bfaf260a8591493.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "2338703965",
+        "SNG_TITLE": "Wit Da Racks (feat. 21 Savage, Travis Scott & Yak Gotti)",
+        "VERSION": "",
+        "ART_ID": "1590752",
+        "ART_NAME": "Young Thug",
+        "ALB_ID": "456594775",
+        "ALB_TITLE": "BUSINESS IS BUSINESS",
+        "ALB_PICTURE": "c2d0b905f1856f9dad6a3cdbe57c6130",
+        "DURATION": "226",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/c/f/0/0/cf0ee8ded2461fc2578054c8436de10b.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "1954209757",
+        "SNG_TITLE": "Rocky Road Pt. 2",
+        "VERSION": "",
+        "ART_ID": "83237952",
+        "ART_NAME": "Caleb Gordon",
+        "ALB_ID": "364345457",
+        "ALB_TITLE": "Rocky Road Pt. 2",
+        "ALB_PICTURE": "d92bb9552fb5ba095ab2f3f003318a5d",
+        "DURATION": "122",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/2/4/0/0/2400f3801b9c80175413a88ad2dfd71c.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "1689904987",
+        "SNG_TITLE": "X-Wing",
+        "VERSION": "",
+        "ART_ID": "5131091",
+        "ART_NAME": "Denzel Curry",
+        "ALB_ID": "303958517",
+        "ALB_TITLE": "Melt My Eyez See Your Future",
+        "ALB_PICTURE": "6f025fe60479db38c5187378a5d3aa03",
+        "DURATION": "176",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/c/a/0/0/ca09fce3162cf1147b9e85c6ea3490e0.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "1189531242",
+        "SNG_TITLE": "Sky",
+        "VERSION": "",
+        "ART_ID": "10002824",
+        "ART_NAME": "Playboi Carti",
+        "ALB_ID": "195721422",
+        "ALB_TITLE": "Whole Lotta Red",
+        "ALB_PICTURE": "3c5f5f3f5f41ff96f961afd7df7eb4d9",
+        "DURATION": "193",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/a/7/b/0/a7baa69c27f747f2aa10297d6060929e.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "2329875155",
+        "SNG_TITLE": "fukumean",
+        "VERSION": "",
+        "ART_ID": "4344192",
+        "ART_NAME": "Gunna",
+        "ALB_ID": "453946145",
+        "ALB_TITLE": "a Gift & a Curse",
+        "ALB_PICTURE": "35446b14e181f0a3fe415c06fec08d0b",
+        "DURATION": "125",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/b/a/6/0/ba606a6a6c575c8e38e4124548727674.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "1506150372",
+        "SNG_TITLE": "Praise God",
+        "VERSION": "",
+        "ART_ID": "230",
+        "ART_NAME": "Kanye West",
+        "ALB_ID": "261749392",
+        "ALB_TITLE": "Donda",
+        "ALB_PICTURE": "330da8bf0a57b47c2078db2d3761dc5e",
+        "DURATION": "226",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/3/7/4/0/374773bc9083ff269335b4a85a162186.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "703231522",
+        "SNG_TITLE": "Pure Water",
+        "VERSION": "",
+        "ART_ID": "1113629",
+        "ART_NAME": "Mustard",
+        "ALB_ID": "101649612",
+        "ALB_TITLE": "Perfect Ten",
+        "ALB_PICTURE": "8fb181f3a78169fe954d8a55f51acc13",
+        "DURATION": "194",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/9/6/a/0/96a0e76ff2d38c146648a990afb6586c.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "423097622",
+        "SNG_TITLE": "Ric Flair Drip (with Metro Boomin)",
+        "VERSION": "",
+        "ART_ID": "68334",
+        "ART_NAME": "Offset",
+        "ALB_ID": "50762752",
+        "ALB_TITLE": "Without Warning",
+        "ALB_PICTURE": "60f13d915e92b6082617857b537f7b37",
+        "DURATION": "173",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/9/e/4/0/9e467121f5486cb229e10ce2d70f5113.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "637500692",
+        "SNG_TITLE": "Clout",
+        "VERSION": "",
+        "ART_ID": "68334",
+        "ART_NAME": "Offset",
+        "ALB_ID": "88240462",
+        "ALB_TITLE": "FATHER OF 4",
+        "ALB_PICTURE": "3ef5fde6311ec032e426513330317f4d",
+        "DURATION": "205",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/3/f/5/0/3f5cee8122beb11eceb6a7d85702fb99.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "103214992",
+        "SNG_TITLE": "R.I.C.O. (feat. Drake)",
+        "VERSION": "",
+        "ART_ID": "413596",
+        "ART_NAME": "Meek Mill",
+        "ALB_ID": "10730074",
+        "ALB_TITLE": "Dreams Worth More Than Money",
+        "ALB_PICTURE": "6b96d037c7319ae005c3eda6a84a9db2",
+        "DURATION": "197",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/2/d/9/0/2d9dcacf255452b12a5cbe88ea43412b.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "77913387",
+        "SNG_TITLE": "I Mean It (feat. Remo)",
+        "VERSION": "",
+        "ART_ID": "810507",
+        "ART_NAME": "G-Eazy",
+        "ALB_ID": "7744824",
+        "ALB_TITLE": "These Things Happen",
+        "ALB_PICTURE": "ade2de0efc7afc2905771df6a08f3485",
+        "DURATION": "236",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/2/c/9/0/2c9f909b9d067f90c6d9223d8e1f35a1.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "115707320",
+        "SNG_TITLE": "Too Rich For The Bitch",
+        "VERSION": "",
+        "ART_ID": "66",
+        "ART_NAME": "50 Cent",
+        "ALB_ID": "11990996",
+        "ALB_TITLE": "Too Rich For The Bitch",
+        "ALB_PICTURE": "b26a48ceab338b17a21a5f4ad1381704",
+        "DURATION": "181",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/e/d/7/0/ed7fdda43c155a4ab8ed77e76ef32d81.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "112662184",
+        "SNG_TITLE": "Mr. Blue Sky",
+        "VERSION": "",
+        "ART_ID": "207",
+        "ART_NAME": "Electric Light Orchestra",
+        "ALB_ID": "11674696",
+        "ALB_TITLE": "Out of the Blue",
+        "ALB_PICTURE": "d15748b1fc7a32baae595e4c9748a393",
+        "DURATION": "305",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/f/0/f/0/f0fc31e524543feefc9901f8d5f6bb03.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "1795175087",
+        "SNG_TITLE": "HOTEL LOBBY (Unc & Phew)",
+        "VERSION": "(- A COLORS SHOW)",
+        "ART_ID": "5059044",
+        "ART_NAME": "Quavo",
+        "ALB_ID": "328468887",
+        "ALB_TITLE": "HOTEL LOBBY (Unc & Phew) - A COLORS SHOW",
+        "ALB_PICTURE": "5d7c869120eba64dd924300267c625ce",
+        "DURATION": "166",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/f/d/5/0/fd54dff2ec9d8d26d927754025f773af.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "105064722",
+        "SNG_TITLE": "Back To Back",
+        "VERSION": "",
+        "ART_ID": "246791",
+        "ART_NAME": "Drake",
+        "ALB_ID": "10941218",
+        "ALB_TITLE": "Back To Back",
+        "ALB_PICTURE": "045b250ce79513edc515da0c6cf0de6f",
+        "DURATION": "170",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/0/4/e/0/04eb91c40e8d316eef07fdd8bc024e45.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "1544617202",
+        "SNG_TITLE": "Dynasties and Dystopia (from the series Arcane League of Legends)",
+        "VERSION": "",
+        "ART_ID": "5131091",
+        "ART_NAME": "Denzel Curry",
+        "ALB_ID": "270849512",
+        "ALB_TITLE": "Arcane League of Legends (Soundtrack from the Animated Series)",
+        "ALB_PICTURE": "e4f4e2a17eff95271a4a53a9f7cc413e",
+        "DURATION": "178",
+        "STATUS": 3,
+        "RIGHTS": {},
+        "MEDIA": [],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "FALLBACK": {
+          "SNG_ID": "2817563382",
+          "SNG_TITLE": "Dynasties and Dystopia (from the series Arcane League of Legends)",
+          "VERSION": "",
+          "ART_ID": "5131091",
+          "ART_NAME": "Denzel Curry",
+          "ALB_ID": "591799552",
+          "ALB_TITLE": "Arcane League of Legends (Soundtrack from the Animated Series)",
+          "ALB_PICTURE": "8f656d53671853888652be6659617949",
+          "DURATION": "178",
+          "STATUS": 1,
+          "RIGHTS": {
+            "STREAM_ADS_AVAILABLE": true,
+            "STREAM_ADS": "2000-01-01",
+            "STREAM_SUB_AVAILABLE": true,
+            "STREAM_SUB": "2000-01-01"
+          },
+          "MEDIA": [
+            {
+              "TYPE": "preview",
+              "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/6/5/3/0/653b1432688a3801012cb603d22d0b5f.mp3?hdnea=REDACTED"
+            }
+          ],
+          "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+          "TRACK_TOKEN_EXPIRE": 0,
+          "__TYPE__": "song"
+        },
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "115756088",
+        "SNG_TITLE": "New Level (feat. Future)",
+        "VERSION": "",
+        "ART_ID": "4341930",
+        "ART_NAME": "A$AP Ferg",
+        "ALB_ID": "11996496",
+        "ALB_TITLE": "New Level (feat. Future)",
+        "ALB_PICTURE": "4630deaffddbc84088accf3c8c8ed9dc",
+        "DURATION": "266",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/4/6/7/0/467a4110ab2fbf93c89e47d5fdf3d9ec.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "2486117581",
+        "SNG_TITLE": "IDGAF",
+        "VERSION": "",
+        "ART_ID": "246791",
+        "ART_NAME": "Drake",
+        "ALB_ID": "496789121",
+        "ALB_TITLE": "For All The Dogs",
+        "ALB_PICTURE": "868162e87da67d647789ed7b6456840c",
+        "DURATION": "260",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/2/3/c/0/23cdc163a14413c809ed8821f201d97c.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "2492986081",
+        "SNG_TITLE": "SAY MY GRACE",
+        "VERSION": "",
+        "ART_ID": "68334",
+        "ART_NAME": "Offset",
+        "ALB_ID": "498574731",
+        "ALB_TITLE": "SET IT OFF",
+        "ALB_PICTURE": "e9838144d31d26a427f25a6894a3d473",
+        "DURATION": "173",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/7/2/d/0/72d15f3ce407a114e0a6ef0311e0c12e.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "599047102",
+        "SNG_TITLE": "Look Back at It",
+        "VERSION": "",
+        "ART_ID": "9539088",
+        "ART_NAME": "A Boogie Wit da Hoodie",
+        "ALB_ID": "80853852",
+        "ALB_TITLE": "Look Back at It",
+        "ALB_PICTURE": "3180743559e1b766575e8ee8a80b822f",
+        "DURATION": "179",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/5/c/d/0/5cd4bd98450ae9b71c75267bdc771a42.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "81312438",
+        "SNG_TITLE": "0 To 100 / The Catch Up",
+        "VERSION": "",
+        "ART_ID": "246791",
+        "ART_NAME": "Drake",
+        "ALB_ID": "8143586",
+        "ALB_TITLE": "0 To 100 / The Catch Up",
+        "ALB_PICTURE": "40c7927162fe117c11bc666455c1220c",
+        "DURATION": "275",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/8/9/b/0/89bb2da08b12d9a2f39f53b9b70909c8.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "70697359",
+        "SNG_TITLE": "Started From the Bottom",
+        "VERSION": "",
+        "ART_ID": "246791",
+        "ART_NAME": "Drake",
+        "ALB_ID": "6941024",
+        "ALB_TITLE": "Nothing Was The Same (Deluxe)",
+        "ALB_PICTURE": "64ec37a4cf512c7810c40ba0d318ff1e",
+        "DURATION": "173",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/8/1/b/0/81b203a1069f4da780cf24c1670f86d5.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "126772735",
+        "SNG_TITLE": "Famous",
+        "VERSION": "",
+        "ART_ID": "230",
+        "ART_NAME": "Kanye West",
+        "ALB_ID": "13357219",
+        "ALB_TITLE": "The Life Of Pablo",
+        "ALB_PICTURE": "e055ecc8d01680cda0460017087728be",
+        "DURATION": "192",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/4/5/6/0/4562c6160749e5b1b3fc961f8d5db494.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "709040102",
+        "SNG_TITLE": "Floor Seats",
+        "VERSION": "",
+        "ART_ID": "4341930",
+        "ART_NAME": "A$AP Ferg",
+        "ALB_ID": "102915182",
+        "ALB_TITLE": "Floor Seats",
+        "ALB_PICTURE": "ee96663794bd50269d5d237c4db605a9",
+        "DURATION": "157",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/9/b/9/0/9b95dff73920da895a69e113fa1a5b1b.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "2386586115",
+        "SNG_TITLE": "TOPIA TWINS (feat. Rob49 & 21 Savage)",
+        "VERSION": "",
+        "ART_ID": "4495513",
+        "ART_NAME": "Travis Scott",
+        "ALB_ID": "469682765",
+        "ALB_TITLE": "UTOPIA",
+        "ALB_PICTURE": "6d7164fecb39ddee0cb15952e750d907",
+        "DURATION": "223",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/6/a/b/0/6ab3bc286c857066b8f3e449cdb92f51.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "2386586085",
+        "SNG_TITLE": "FE!N (feat. Playboi Carti)",
+        "VERSION": "",
+        "ART_ID": "4495513",
+        "ART_NAME": "Travis Scott",
+        "ALB_ID": "469682765",
+        "ALB_TITLE": "UTOPIA",
+        "ALB_PICTURE": "6d7164fecb39ddee0cb15952e750d907",
+        "DURATION": "191",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/4/7/c/0/47c5acbdd0e0b218700ae15e0a5f34a0.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "2386586105",
+        "SNG_TITLE": "I KNOW ?",
+        "VERSION": "",
+        "ART_ID": "4495513",
+        "ART_NAME": "Travis Scott",
+        "ALB_ID": "469682765",
+        "ALB_TITLE": "UTOPIA",
+        "ALB_PICTURE": "6d7164fecb39ddee0cb15952e750d907",
+        "DURATION": "211",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/8/2/8/0/8285d8922596a959e9d7af17a3773157.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "2614584462",
+        "SNG_TITLE": "red sky",
+        "VERSION": "",
+        "ART_ID": "6853403",
+        "ART_NAME": "21 Savage",
+        "ALB_ID": "533077002",
+        "ALB_TITLE": "american dream",
+        "ALB_PICTURE": "d1efd9562706fbc4facf4e86cbe78be4",
+        "DURATION": "176",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/8/b/e/0/8be5511c7354759c1fd7ce6f28af8c4b.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "67929160",
+        "SNG_TITLE": "m.A.A.d city",
+        "VERSION": "",
+        "ART_ID": "525046",
+        "ART_NAME": "Kendrick Lamar",
+        "ALB_ID": "6651488",
+        "ALB_TITLE": "good kid, m.A.A.d city (Deluxe)",
+        "ALB_PICTURE": "b5be27644d505bad7bdb516fe4165475",
+        "DURATION": "350",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/9/0/b/0/90be60b1330e305177731cd69b13e02e.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "2386586075",
+        "SNG_TITLE": "MELTDOWN (feat. Drake)",
+        "VERSION": "",
+        "ART_ID": "4495513",
+        "ART_NAME": "Travis Scott",
+        "ALB_ID": "469682765",
+        "ALB_TITLE": "UTOPIA",
+        "ALB_PICTURE": "6d7164fecb39ddee0cb15952e750d907",
+        "DURATION": "246",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/2/f/d/0/2fd32f2fe468eb671e631c957c7eb44e.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "1880702237",
+        "SNG_TITLE": "Rocky Road",
+        "VERSION": "",
+        "ART_ID": "83237952",
+        "ART_NAME": "Caleb Gordon",
+        "ALB_ID": "349639367",
+        "ALB_TITLE": "Rocky Road",
+        "ALB_PICTURE": "248bcb9d6d3cd9ec481501f278a0cc84",
+        "DURATION": "153",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/b/0/b/0/b0bff4bef13930f6f2f0c7b924a59053.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "65601534",
+        "SNG_TITLE": "No Church In The Wild",
+        "VERSION": "(Album Version Edited)",
+        "ART_ID": "1309",
+        "ART_NAME": "JAY Z",
+        "ALB_ID": "6431434",
+        "ALB_TITLE": "Watch The Throne (Deluxe)",
+        "ALB_PICTURE": "b0604c988a2d55f36e33b970e5a32851",
+        "DURATION": "273",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/c/f/4/0/cf468026b6f46a3dc29b82d1308d5838.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "15220137",
+        "SNG_TITLE": "Hip-Hop",
+        "VERSION": "",
+        "ART_ID": "5593",
+        "ART_NAME": "dead prez",
+        "ALB_ID": "1401725",
+        "ALB_TITLE": "Let's Get Free",
+        "ALB_PICTURE": "5bacd5e1ceed67716cacf6f7b7b4c9d0",
+        "DURATION": "216",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/6/6/3/0/6637f663eb96fd7fabd2e6f2960e96f2.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "4232298",
+        "SNG_TITLE": "Day 'N' Nite (Nightmare)",
+        "VERSION": "",
+        "ART_ID": "158706",
+        "ART_NAME": "Kid Cudi",
+        "ALB_ID": "394007",
+        "ALB_TITLE": "Man On The Moon: The End Of Day (Int'l Version)",
+        "ALB_PICTURE": "852d93133d8a0b298b87f4fd69b3f1fb",
+        "DURATION": "223",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/d/d/e/0/dde4410d5e48766c67f7724e03c56326.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "2614584352",
+        "SNG_TITLE": "redrum",
+        "VERSION": "",
+        "ART_ID": "6853403",
+        "ART_NAME": "21 Savage",
+        "ALB_ID": "533077002",
+        "ALB_TITLE": "american dream",
+        "ALB_PICTURE": "d1efd9562706fbc4facf4e86cbe78be4",
+        "DURATION": "270",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/9/4/7/0/947444dc92cff41435d4e688fb0bdf3e.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "423097612",
+        "SNG_TITLE": "Rap Saved Me (feat. Quavo)",
+        "VERSION": "",
+        "ART_ID": "6853403",
+        "ART_NAME": "21 Savage",
+        "ALB_ID": "50762752",
+        "ALB_TITLE": "Without Warning",
+        "ALB_PICTURE": "60f13d915e92b6082617857b537f7b37",
+        "DURATION": "258",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/0/9/7/0/0972f200988ee76e207f28aa4f526cd6.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "1809311937",
+        "SNG_TITLE": "Get Dangerous!",
+        "VERSION": "",
+        "ART_ID": "13423651",
+        "ART_NAME": "Frank Bentley",
+        "ALB_ID": "331859897",
+        "ALB_TITLE": "This Side of Danger!",
+        "ALB_PICTURE": "162e928e15e75d528aa3c7eb3c497b99",
+        "DURATION": "149",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/8/b/c/0/8bc420df9cc675ea51acc74b7ff15f78.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      },
+      {
+        "SNG_ID": "2688104552",
+        "SNG_TITLE": "Cigarette 2 haine",
+        "VERSION": "",
+        "ART_ID": "5531672",
+        "ART_NAME": "Infinit'",
+        "ALB_ID": "555697032",
+        "ALB_TITLE": "Ma vie est un film II",
+        "ALB_PICTURE": "fc93d7ba0b8ce18b3473f7178b4d59c9",
+        "DURATION": "166",
+        "STATUS": 1,
+        "RIGHTS": {
+          "STREAM_ADS_AVAILABLE": true,
+          "STREAM_ADS": "2000-01-01",
+          "STREAM_SUB_AVAILABLE": true,
+          "STREAM_SUB": "2000-01-01"
+        },
+        "MEDIA": [
+          {
+            "TYPE": "preview",
+            "HREF": "https://cdnt-preview.dzcdn.net/api/1/1/2/9/3/0/293303e1242b0cf2f1d18651f6edb212.mp3?hdnea=REDACTED"
+          }
+        ],
+        "TRACK_TOKEN": "FAKE_TRACK_TOKEN",
+        "TRACK_TOKEN_EXPIRE": 0,
+        "__TYPE__": "song"
+      }
+    ],
+    "count": 40,
+    "total": 40,
+    "filtered_count": 0
+  }
+}

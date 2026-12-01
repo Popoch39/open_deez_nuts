@@ -1,0 +1,47 @@
+{
+  "error": [],
+  "results": {
+    "DATA": {
+      "USER": {
+        "USER_ID": "1000000001",
+        "LOVEDTRACKS_ID": "9876543210",
+        "__TYPE__": "user",
+        "_omitted_keys": [
+          "BLOG_NAME",
+          "USER_PICTURE",
+          "ACTIVATION",
+          "ONLINE",
+          "TOP_TRACK",
+          "DISPLAY_NAME"
+        ]
+      },
+      "_omitted_keys": [
+        "FOLLOW",
+        "FOLLOWING",
+        "HAS_BLOCKED",
+        "IS_BLOCKED",
+        "IS_PUBLIC",
+        "CURATOR",
+        "IS_PERSONNAL",
+        "NB_FOLLOWER",
+        "NB_FOLLOWING",
+        "UNSEEN_PLAYLISTS_COUNT"
+      ]
+    },
+    "TAB": {
+      "playlists": {
+        "data": [],
+        "count": 0,
+        "total": 0
+      },
+      "playlists_suggest": {
+        "data": [],
+        "count": 0,
+        "total": 0
+      },
+      "_omitted_keys": [
+        "top_playlists"
+      ]
+    }
+  }
+}
