@@ -61,7 +61,7 @@ pub(crate) fn serve_media_of(harness: &Harness, track_id: u64) -> SyntheticMedia
     media
 }
 
-fn media_file_of(track_id: u64) -> String {
+pub(crate) fn media_file_of(track_id: u64) -> String {
     format!("/media/1/FAKE_PATH_{track_id}?FAKE_QUERY")
 }
 
@@ -105,7 +105,7 @@ fn mix_requests(harness: &Harness) -> Vec<String> {
         .collect()
 }
 
-fn downloads_of(harness: &Harness, track_id: u64) -> usize {
+pub(crate) fn downloads_of(harness: &Harness, track_id: u64) -> usize {
     let media_file = media_file_of(track_id);
     harness
         .deezer()

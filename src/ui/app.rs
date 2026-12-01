@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -175,6 +175,20 @@ enum Direction {
     Forward,
 }
 
+/// A short message about something the player did on its own, shown until
+/// `until`.
+struct Notice {
+    text: String,
+    until: Instant,
+}
+
+/// How long a notice stays on screen.
+const NOTICE_DURATION: Duration = Duration::from_secs(5);
+
+/// Unplayable Tracks skipped in a row before playback stops, so that a
+/// Queue of nothing but unplayable Tracks is not skipped through forever.
+const MAX_SKIPS_IN_A_ROW: usize = 3;
+
 /// Below this, the playback screen cannot be laid out without overlapping.
 const MIN_WIDTH: u16 = 60;
 const MIN_HEIGHT: u16 = 16;
@@ -200,6 +214,12 @@ pub struct App {
     queue_context: Option<ListenContext>,
     prefetch: Option<Prefetch>,
     mix_retry: Option<MixRetry>,
+    notice: Option<Notice>,
+    /// Tracks that failed to play this session, dimmed wherever they are
+    /// listed again.
+    unplayable: HashSet<u64>,
+    /// Unplayable Tracks met since a Track last started playing.
+    unplayable_in_a_row: usize,
     /// The Tracks played before the current one, oldest first, whatever
     /// Queue they came from, for "previous" to step back through.
     played: Vec<Played>,
@@ -258,6 +278,9 @@ impl App {
             queue_context: None,
             prefetch: None,
             mix_retry: None,
+            notice: None,
+            unplayable: HashSet::new(),
+            unplayable_in_a_row: 0,
             played: Vec::new(),
             last_load: LoadId(0),
             last_renewal: None,
@@ -386,7 +409,10 @@ impl App {
                     Prefetched::Loading { load, send_at } => {
                         (Status::Loading { load, send_at }, None)
                     }
-                    Prefetched::Loaded(loaded) => self.play(loaded, now),
+                    Prefetched::Loaded(loaded) => match self.play(loaded, now) {
+                        Ok(played) => played,
+                        Err(reason) => return self.skip(track, context, reason, now),
+                    },
                 };
                 self.current = Some(Current {
                     track,
@@ -618,6 +644,7 @@ impl App {
             }
         } else {
             self.connection = Connection::Online;
+            let result = result.map(|tracks| self.known_unplayable(tracks));
             self.search.receive(search, result);
         }
     }
@@ -790,22 +817,29 @@ impl App {
         if !is_current {
             return;
         }
-        let (status, listening) =
-            if let Err(LoadError::Failed(deezer::Error::Unreachable(_))) = loaded {
-                // The Track stays the one to play, and is loaded again once
-                // the network is back.
-                let status = Status::Loading {
-                    load,
-                    send_at: Some(self.network_lost(now)),
-                };
-                (status, None)
-            } else {
-                self.connection = Connection::Online;
-                self.play(loaded, now)
-            };
-        if let Some(current) = &mut self.current {
-            current.status = status;
-            current.listening = listening;
+        if let Err(LoadError::Failed(deezer::Error::Unreachable(_))) = loaded {
+            // The Track stays the one to play, and is loaded again once the
+            // network is back.
+            let send_at = Some(self.network_lost(now));
+            if let Some(current) = &mut self.current {
+                current.status = Status::Loading { load, send_at };
+                current.listening = None;
+            }
+            return;
+        }
+        self.connection = Connection::Online;
+        match self.play(loaded, now) {
+            Ok((status, listening)) => {
+                if let Some(current) = &mut self.current {
+                    current.status = status;
+                    current.listening = listening;
+                }
+            }
+            Err(reason) => {
+                if let Some(current) = self.current.take() {
+                    self.skip(current.track, current.context, reason, now);
+                }
+            }
         }
     }
 
@@ -837,28 +871,75 @@ impl App {
     }
 
     /// Hands the media to the player, and says how the Track's Listen
-    /// starts if it started playing.
+    /// starts if it started playing. Fails with Deezer's reason when the
+    /// Track cannot be played at all, so that it can be skipped.
     fn play(
         &mut self,
         loaded: Result<LoadedTrack, LoadError>,
         now: Instant,
-    ) -> (Status, Option<Listening>) {
-        match loaded {
+    ) -> Result<(Status, Option<Listening>), String> {
+        Ok(match loaded {
             Ok(LoadedTrack { media, quality }) => match self.services.player.play(media, now) {
-                Ok(()) => (
-                    Status::Playing,
-                    Some(Listening {
-                        since: self.services.clock.system_time(),
-                        quality,
-                    }),
-                ),
+                Ok(()) => {
+                    self.unplayable_in_a_row = 0;
+                    (
+                        Status::Playing,
+                        Some(Listening {
+                            since: self.services.clock.system_time(),
+                            quality,
+                        }),
+                    )
+                }
                 Err(error) => (Status::Failed(play_failure(&error)), None),
             },
+            Err(LoadError::Unavailable(reason)) => return Err(reason),
             Err(error) => (
                 Status::Failed(load_failure(error, &self.services.config_path)),
                 None,
             ),
+        })
+    }
+
+    /// Moves past `track`, which cannot be played, to the next Track of the
+    /// Queue, saying so. With nothing to move on to, or after too many in a
+    /// row, `track` stays on screen with the reason.
+    fn skip(&mut self, track: Track, context: ListenContext, reason: String, now: Instant) {
+        self.unplayable.insert(track.id);
+        self.search.mark_unplayable(track.id);
+        self.unplayable_in_a_row += 1;
+        let stop = if self.unplayable_in_a_row >= MAX_SKIPS_IN_A_ROW {
+            Some(format!(
+                "{} Tracks in a row could not be played, so playback stopped. This one: {reason}",
+                self.unplayable_in_a_row
+            ))
+        } else if self.queue.as_ref().and_then(Queue::next).is_none() {
+            Some(load_failure(
+                LoadError::Unavailable(reason),
+                &self.services.config_path,
+            ))
+        } else {
+            None
+        };
+        if let Some(message) = stop {
+            self.unplayable_in_a_row = 0;
+            self.current = Some(Current {
+                track,
+                context,
+                listening: None,
+                status: Status::Failed(message),
+                mix_due: None,
+            });
+            return;
         }
+        self.notice = Some(Notice {
+            text: format!(
+                "Skipped “{}” · {}: it cannot be played",
+                track.title, track.artist
+            ),
+            until: now + NOTICE_DURATION,
+        });
+        self.current = None;
+        self.play_next(now);
     }
 
     /// Asks for a Mix seeded by the Track playing, once the Queue wants one.
@@ -1171,6 +1252,14 @@ impl App {
         }
     }
 
+    /// `tracks`, with those that failed to play this session marked so.
+    fn known_unplayable(&self, mut tracks: Vec<Track>) -> Vec<Track> {
+        for track in &mut tracks {
+            track.playable &= !self.unplayable.contains(&track.id);
+        }
+        tracks
+    }
+
     /// Requests sent to Deezer whose response has not been applied yet.
     pub fn in_flight_requests(&self) -> usize {
         self.in_flight_requests
@@ -1238,6 +1327,9 @@ impl App {
             self.volume_problem.as_deref(),
             offline,
         );
+        if let Some(notice) = self.notice.as_ref().filter(|notice| now < notice.until) {
+            playback_screen::render_notice(frame, main, &notice.text);
+        }
         let key_hints = if self.search.is_open() {
             self.search.render(frame, main);
             self.search.key_hints()

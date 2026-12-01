@@ -196,7 +196,7 @@ impl SearchPopup {
         match (self.focus, key.code) {
             (_, KeyCode::Esc) => self.open = false,
             (_, KeyCode::Enter) => match self.selected_entry() {
-                Some(Entry::Track(track)) => {
+                Some(Entry::Track(track)) if track.playable => {
                     let track = track.clone();
                     self.open = false;
                     return KeyOutcome::Play(track);
@@ -208,7 +208,7 @@ impl SearchPopup {
                         selected: 0,
                     });
                 }
-                None => {}
+                Some(Entry::Track(_)) | None => {}
             },
             (Focus::Field, KeyCode::Tab) => self.focus = Focus::Results,
             (Focus::Results, KeyCode::Tab | KeyCode::Char('/')) => self.focus = Focus::Field,
@@ -370,6 +370,29 @@ impl SearchPopup {
         }
     }
 
+    /// Dims Track `track_id` in the results and in the opened Album, now
+    /// that it is known not to play.
+    pub fn mark_unplayable(&mut self, track_id: u64) {
+        let in_results = match &mut self.results {
+            Results::Loaded { tracks, .. } => tracks.as_mut_slice(),
+            _ => &mut [],
+        };
+        let in_album = match &mut self.album {
+            Some(AlbumView {
+                tracks: AlbumTracks::Loaded(tracks),
+                ..
+            }) => tracks.as_mut_slice(),
+            _ => &mut [],
+        };
+        for track in in_results
+            .iter_mut()
+            .chain(in_album.iter_mut())
+            .filter(|track| track.id == track_id)
+        {
+            track.playable = false;
+        }
+    }
+
     fn next_id(&self) -> SearchId {
         SearchId(self.latest.0 + 1)
     }
@@ -508,7 +531,11 @@ impl AlbumView {
         };
         match key.code {
             KeyCode::Esc => return AlbumKey::Back,
-            KeyCode::Enter if self.selected < tracks.len() => {
+            KeyCode::Enter
+                if tracks
+                    .get(self.selected)
+                    .is_some_and(|track| track.playable) =>
+            {
                 return AlbumKey::Outcome(KeyOutcome::PlayAlbum {
                     tracks: tracks.to_vec(),
                     start: self.selected,
@@ -590,21 +617,27 @@ pub(super) fn track_card(track: &Track, selected: bool) -> [Line<'_>; 2] {
         track.album,
         format_duration(track.duration)
     );
-    card(track.title.clone(), details, selected)
+    card(track.title.clone(), details, selected, track.playable)
 }
 
 /// A Track within its Album: its number on the Album, and no Album name.
 fn album_track_card(number: usize, track: &Track, selected: bool) -> [Line<'static>; 2] {
     let details = format!("{} · {}", track.artist, format_duration(track.duration));
-    card(format!("{number}. {}", track.title), details, selected)
+    card(
+        format!("{number}. {}", track.title),
+        details,
+        selected,
+        track.playable,
+    )
 }
 
 fn album_card(album: &Album, selected: bool) -> [Line<'static>; 2] {
     let details = format!("{} · {} Tracks", album.artist, album.track_count);
-    card(album.title.clone(), details, selected)
+    card(album.title.clone(), details, selected, true)
 }
 
-fn card(name: String, details: String, selected: bool) -> [Line<'static>; 2] {
+/// A Track known not to play is dimmed whole.
+fn card(name: String, details: String, selected: bool, playable: bool) -> [Line<'static>; 2] {
     let (margin, name_style) = if selected {
         (
             Span::styled(SELECTED_MARGIN, theme::title(theme::DEFAULT_ACCENT)),
@@ -612,6 +645,11 @@ fn card(name: String, details: String, selected: bool) -> [Line<'static>; 2] {
         )
     } else {
         (Span::raw(CARD_MARGIN), theme::bold())
+    };
+    let name_style = if playable {
+        name_style
+    } else {
+        theme::dimmed()
     };
     [
         Line::from(vec![margin.clone(), Span::styled(name, name_style)]),

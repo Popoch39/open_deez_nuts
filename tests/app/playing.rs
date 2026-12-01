@@ -19,7 +19,7 @@ pub(crate) const MEDIA_FILE: &str = "/media/1/FAKE_PATH?FAKE_QUERY";
 /// The host of the recorded media URL.
 pub(crate) const RECORDED_CDN: &str = "https://cdnt-proxy.dzcdn.net";
 
-const SEARCH_TITLE: &str = "\u{f002} Search";
+pub(crate) const SEARCH_TITLE: &str = "\u{f002} Search";
 /// What the elapsed part of the progress bar is drawn with.
 const PROGRESS: char = '━';
 /// Long enough for any search pause to be over.

@@ -5,7 +5,7 @@ use ratatui::style::{Color, Modifier};
 
 use crate::support::{Harness, Upstream};
 
-const TOKYO_NIGHT_COMMENT: Color = Color::Rgb(0x56, 0x5f, 0x89);
+pub(crate) const TOKYO_NIGHT_COMMENT: Color = Color::Rgb(0x56, 0x5f, 0x89);
 
 /// The title of the search popup's border.
 const POPUP_TITLE: &str = "\u{f002} Search";
@@ -44,7 +44,7 @@ fn launch_with_search_fixtures() -> Harness {
 }
 
 /// The row and column where `text` first appears on screen.
-fn position_of(harness: &Harness, text: &str) -> (u16, u16) {
+pub(crate) fn position_of(harness: &Harness, text: &str) -> (u16, u16) {
     harness
         .screen()
         .lines()
