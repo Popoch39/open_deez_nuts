@@ -1,5 +1,6 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
@@ -14,15 +15,14 @@ use ratatui_image::picker::Picker;
 use super::cover::{self, Cover};
 use super::playback_screen::{self, NowPlaying};
 use super::queue_popup::QueuePopup;
-use super::search_popup::{KeyOutcome, SearchId, SearchPopup};
+use super::search_popup::{CatalogueAnswer, CatalogueRequest, KeyOutcome, SearchId, SearchPopup};
 use super::sign_in_screen::{ArlSource, SignInScreen};
 use super::{footer, theme};
 use crate::arl_store::ArlStore;
 use crate::clock::Clock;
 use crate::deezer::{
-    self, Album, AlbumId, Arl, Artist, ArtistId, ConfiguredKey, CoverId, Deezer, KeyError, Listen,
-    ListenContext, LoadError, LoadedTrack, Quality, ReportError, Session, SignInError, Track,
-    TrackId,
+    self, Arl, ConfiguredKey, CoverId, Deezer, KeyError, Listen, ListenContext, LoadError,
+    LoadedTrack, Quality, RateLimited, ReportError, Session, SignInError, Track, TrackId,
 };
 use crate::player::{PlayError, Player, Volume};
 use crate::queue::Queue;
@@ -52,11 +52,7 @@ pub struct Services {
 /// interface.
 enum Completion {
     Search(SearchId, Result<Vec<Track>, deezer::Error>),
-    ArtistSearch(SearchId, Result<Vec<Artist>, deezer::Error>),
-    AlbumSearch(SearchId, Result<Vec<Album>, deezer::Error>),
-    TopTracks(ArtistId, Result<Vec<Track>, deezer::Error>),
-    ArtistAlbums(ArtistId, Result<Vec<Album>, deezer::Error>),
-    AlbumTracks(AlbumId, Result<Vec<Track>, deezer::Error>),
+    Catalogue(CatalogueAnswer),
     SignIn(Result<Session, SignInError>),
     Renewal(Result<Session, SignInError>),
     TrackLoaded(LoadId, Result<LoadedTrack, LoadError>),
@@ -618,20 +614,7 @@ impl App {
             self.in_flight_requests -= 1;
             match completion {
                 Completion::Search(search, result) => self.search_finished(search, result),
-                Completion::ArtistSearch(search, result) => {
-                    self.artist_search_finished(search, result);
-                }
-                Completion::AlbumSearch(search, result) => {
-                    self.album_search_finished(search, result);
-                }
-                Completion::TopTracks(artist, result) => {
-                    let result = result.map(|tracks| self.known_unplayable(tracks));
-                    self.search.receive_top_tracks(artist, result);
-                }
-                Completion::ArtistAlbums(artist, result) => {
-                    self.search.receive_artist_albums(artist, result);
-                }
-                Completion::AlbumTracks(album, result) => self.search.receive_album(album, result),
+                Completion::Catalogue(answer) => self.catalogue_answered(answer),
                 Completion::SignIn(verdict) => self.sign_in_finished(verdict),
                 Completion::Renewal(verdict) => self.renewal_finished(verdict),
                 Completion::TrackLoaded(load, loaded) => self.track_loaded(load, loaded),
@@ -655,125 +638,63 @@ impl App {
         self.start_due_listens(now);
         self.follow_cover();
         self.start_due_header_cover();
-        if let Some(query) = self.search.due_search(now) {
-            if let Some(retry_at) = self.offline_until(now) {
-                self.search.search_offline(retry_at);
-            } else {
-                match self.services.deezer.search_tracks(query) {
-                    Ok(request) => {
-                        let search = self.search.search_sent();
-                        self.spawn(async move { Completion::Search(search, request.await) });
-                    }
-                    Err(limited) => self.search.search_postponed(now + limited.retry_after),
-                }
-            }
+        self.start_due_search(now);
+        self.start_due_catalogue_requests(now);
+    }
+
+    fn start_due_search(&mut self, now: Instant) {
+        let Some(query) = self.search.due_search(now) else {
+            return;
+        };
+        if let Some(retry_at) = self.offline_until(now) {
+            self.search.search_offline(retry_at);
+            return;
         }
-        if let Some(query) = self.search.due_artist_search(now) {
-            if let Some(retry_at) = self.offline_until(now) {
-                self.search.artist_search_postponed(retry_at);
-            } else {
-                match self.services.deezer.search_artists(query) {
-                    Ok(request) => {
-                        let search = self.search.artist_search_sent();
-                        self.spawn(async move { Completion::ArtistSearch(search, request.await) });
-                    }
-                    Err(limited) => self
-                        .search
-                        .artist_search_postponed(now + limited.retry_after),
-                }
+        match self.services.deezer.search_tracks(query) {
+            Ok(request) => {
+                let search = self.search.search_sent();
+                self.spawn(async move { Completion::Search(search, request.await) });
             }
+            Err(limited) => self.search.search_postponed(now + limited.retry_after),
         }
-        if let Some(query) = self.search.due_album_search(now) {
-            if let Some(retry_at) = self.offline_until(now) {
-                self.search.album_search_postponed(retry_at);
-            } else {
-                match self.services.deezer.search_albums(query) {
-                    Ok(request) => {
-                        let search = self.search.album_search_sent();
-                        self.spawn(async move { Completion::AlbumSearch(search, request.await) });
-                    }
-                    Err(limited) => self
-                        .search
-                        .album_search_postponed(now + limited.retry_after),
+    }
+
+    /// Sends what the search popup waits on besides the Tracks of a search.
+    fn start_due_catalogue_requests(&mut self, now: Instant) {
+        let offline_until = self.offline_until(now);
+        while let Some(request) = self.search.due_request(now) {
+            match catalogue_request(&self.services.deezer, offline_until, now, &request) {
+                Ok(work) => {
+                    self.search.request_sent(&request);
+                    self.spawn(work);
                 }
-            }
-        }
-        if let Some(artist) = self.search.due_top_tracks(now) {
-            if let Some(retry_at) = self.offline_until(now) {
-                self.search.top_tracks_postponed(retry_at);
-            } else {
-                match self.services.deezer.top_tracks(artist) {
-                    Ok(request) => {
-                        self.search.top_tracks_sent();
-                        self.spawn(async move { Completion::TopTracks(artist, request.await) });
-                    }
-                    Err(limited) => self.search.top_tracks_postponed(now + limited.retry_after),
-                }
-            }
-        }
-        if let Some(artist) = self.search.due_artist_albums(now) {
-            if let Some(retry_at) = self.offline_until(now) {
-                self.search.artist_albums_postponed(retry_at);
-            } else {
-                let artist_id = artist.id;
-                match self.services.deezer.artist_albums(artist) {
-                    Ok(request) => {
-                        self.search.artist_albums_sent();
-                        self.spawn(
-                            async move { Completion::ArtistAlbums(artist_id, request.await) },
-                        );
-                    }
-                    Err(limited) => self
-                        .search
-                        .artist_albums_postponed(now + limited.retry_after),
-                }
-            }
-        }
-        if let Some(album) = self.search.due_album(now) {
-            if let Some(retry_at) = self.offline_until(now) {
-                self.search.album_postponed(retry_at);
-            } else {
-                match self.services.deezer.album_tracks(album) {
-                    Ok(request) => {
-                        self.search.album_sent();
-                        self.spawn(async move { Completion::AlbumTracks(album, request.await) });
-                    }
-                    Err(limited) => self.search.album_postponed(now + limited.retry_after),
-                }
+                Err(retry_at) => self.search.request_postponed(request.awaited(), retry_at),
             }
         }
     }
 
-    fn artist_search_finished(
-        &mut self,
-        search: SearchId,
-        result: Result<Vec<Artist>, deezer::Error>,
-    ) {
-        if let Err(deezer::Error::Unreachable(_)) = result {
-            let retry_at = self.network_lost(self.services.clock.now());
-            if self.search.is_latest(search) {
-                self.search.artist_search_postponed(retry_at);
+    fn catalogue_answered(&mut self, answer: CatalogueAnswer) {
+        // The Artists and Albums of a search wait for the network as its
+        // Tracks do; what an opened Artist or Album lists does not.
+        if matches!(
+            answer,
+            CatalogueAnswer::Artists(..) | CatalogueAnswer::Albums(..)
+        ) {
+            if let Some(deezer::Error::Unreachable(_)) = answer.error() {
+                let retry_at = self.network_lost(self.services.clock.now());
+                self.search.request_postponed(answer.awaited(), retry_at);
+                return;
             }
-        } else {
             self.connection = Connection::Online;
-            self.search.receive_artists(search, result);
         }
-    }
-
-    fn album_search_finished(
-        &mut self,
-        search: SearchId,
-        result: Result<Vec<Album>, deezer::Error>,
-    ) {
-        if let Err(deezer::Error::Unreachable(_)) = result {
-            let retry_at = self.network_lost(self.services.clock.now());
-            if self.search.is_latest(search) {
-                self.search.album_search_postponed(retry_at);
-            }
-        } else {
-            self.connection = Connection::Online;
-            self.search.receive_albums(search, result);
-        }
+        let answer = match answer {
+            CatalogueAnswer::TopTracks(artist_id, result) => CatalogueAnswer::TopTracks(
+                artist_id,
+                result.map(|tracks| self.known_unplayable(tracks)),
+            ),
+            answer => answer,
+        };
+        self.search.receive_answer(answer);
     }
 
     /// Fetches the Cover of the current Track unless it is the one held, and
@@ -1553,6 +1474,68 @@ impl App {
         };
         footer::render(frame, footer_area, &key_hints);
     }
+}
+
+/// Work that ends in a Completion, whatever request it waits on.
+type Work = Pin<Box<dyn Future<Output = Completion> + Send>>;
+
+/// Builds a request with `build` unless Deezer is out of reach, waiting
+/// until `offline_until`; `Err` says when to try again: once the network is
+/// back, or once the rate limit allows.
+fn send_due<R>(
+    deezer: &Deezer,
+    offline_until: Option<Instant>,
+    now: Instant,
+    build: impl FnOnce(&Deezer) -> Result<R, RateLimited>,
+) -> Result<R, Instant> {
+    if let Some(retry_at) = offline_until {
+        return Err(retry_at);
+    }
+    build(deezer).map_err(|limited| now + limited.retry_after)
+}
+
+/// Sends `request` as `send_due` does, its answer to be handed back as
+/// a Completion.
+fn catalogue_request(
+    deezer: &Deezer,
+    offline_until: Option<Instant>,
+    now: Instant,
+    request: &CatalogueRequest,
+) -> Result<Work, Instant> {
+    send_due(deezer, offline_until, now, |deezer| {
+        Ok(match request.clone() {
+            CatalogueRequest::Artists { search, query } => {
+                let request = deezer.search_artists(&query)?;
+                Box::pin(async move {
+                    Completion::Catalogue(CatalogueAnswer::Artists(search, request.await))
+                }) as Work
+            }
+            CatalogueRequest::Albums { search, query } => {
+                let request = deezer.search_albums(&query)?;
+                Box::pin(async move {
+                    Completion::Catalogue(CatalogueAnswer::Albums(search, request.await))
+                })
+            }
+            CatalogueRequest::TopTracks(artist_id) => {
+                let request = deezer.top_tracks(artist_id)?;
+                Box::pin(async move {
+                    Completion::Catalogue(CatalogueAnswer::TopTracks(artist_id, request.await))
+                })
+            }
+            CatalogueRequest::ArtistAlbums(artist) => {
+                let request = deezer.artist_albums(&artist)?;
+                Box::pin(async move {
+                    Completion::Catalogue(CatalogueAnswer::ArtistAlbums(artist.id, request.await))
+                })
+            }
+            CatalogueRequest::AlbumTracks(album_id) => {
+                let request = deezer.album_tracks(album_id)?;
+                Box::pin(async move {
+                    Completion::Catalogue(CatalogueAnswer::AlbumTracks(album_id, request.await))
+                })
+            }
+        })
+    })
 }
 
 /// What to tell the Listener when a Track's media could not be loaded.

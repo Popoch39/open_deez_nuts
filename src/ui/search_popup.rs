@@ -124,6 +124,95 @@ impl<T> Pending<Vec<T>> {
     }
 }
 
+/// What the popup's requests do to whatever awaits their answer.
+trait Awaiting {
+    fn sent(&mut self);
+    fn postpone(&mut self, until: Instant);
+}
+
+impl<T> Awaiting for Pending<T> {
+    fn sent(&mut self) {
+        *self = Self::Sent;
+    }
+
+    fn postpone(&mut self, until: Instant) {
+        *self = Self::Due(Some(until));
+    }
+}
+
+/// A request to Deezer's catalogue the popup waits on, besides the Tracks
+/// of a search.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CatalogueRequest {
+    /// The Artists matching search `search`, for `query`.
+    Artists {
+        search: SearchId,
+        query: String,
+    },
+    /// The Albums matching search `search`, for `query`.
+    Albums {
+        search: SearchId,
+        query: String,
+    },
+    TopTracks(ArtistId),
+    ArtistAlbums(Artist),
+    AlbumTracks(AlbumId),
+}
+
+/// Deezer's answer to a [`CatalogueRequest`].
+#[derive(Debug)]
+pub enum CatalogueAnswer {
+    Artists(SearchId, Result<Vec<Artist>, deezer::Error>),
+    Albums(SearchId, Result<Vec<Album>, deezer::Error>),
+    TopTracks(ArtistId, Result<Vec<Track>, deezer::Error>),
+    ArtistAlbums(ArtistId, Result<Vec<Album>, deezer::Error>),
+    AlbumTracks(AlbumId, Result<Vec<Track>, deezer::Error>),
+}
+
+/// What a request or an answer is about, for the popup to find what
+/// awaits it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Awaited {
+    Artists(SearchId),
+    Albums(SearchId),
+    TopTracks(ArtistId),
+    ArtistAlbums(ArtistId),
+    AlbumTracks(AlbumId),
+}
+
+impl CatalogueRequest {
+    pub fn awaited(&self) -> Awaited {
+        match self {
+            Self::Artists { search, .. } => Awaited::Artists(*search),
+            Self::Albums { search, .. } => Awaited::Albums(*search),
+            Self::TopTracks(artist_id) => Awaited::TopTracks(*artist_id),
+            Self::ArtistAlbums(artist) => Awaited::ArtistAlbums(artist.id),
+            Self::AlbumTracks(album_id) => Awaited::AlbumTracks(*album_id),
+        }
+    }
+}
+
+impl CatalogueAnswer {
+    /// Why Deezer did not answer, if it did not.
+    pub fn error(&self) -> Option<&deezer::Error> {
+        match self {
+            Self::Artists(_, result) => result.as_ref().err(),
+            Self::Albums(_, result) | Self::ArtistAlbums(_, result) => result.as_ref().err(),
+            Self::TopTracks(_, result) | Self::AlbumTracks(_, result) => result.as_ref().err(),
+        }
+    }
+
+    pub fn awaited(&self) -> Awaited {
+        match self {
+            Self::Artists(search, _) => Awaited::Artists(*search),
+            Self::Albums(search, _) => Awaited::Albums(*search),
+            Self::TopTracks(artist_id, _) => Awaited::TopTracks(*artist_id),
+            Self::ArtistAlbums(artist_id, _) => Awaited::ArtistAlbums(*artist_id),
+            Self::AlbumTracks(album_id, _) => Awaited::AlbumTracks(*album_id),
+        }
+    }
+}
+
 /// One of the loaded results.
 enum Entry<'a> {
     Track(&'a Track),
@@ -366,72 +455,106 @@ impl SearchPopup {
         };
     }
 
-    /// The query whose Artists are to be asked for now, if any.
-    pub fn due_artist_search(&self, now: Instant) -> Option<&str> {
-        match &self.results {
-            Results::Loaded { artists, .. } if artists.is_due(now) => Some(&self.searched),
+    /// The next request the popup waits on that is due now, if any.
+    pub fn due_request(&self, now: Instant) -> Option<CatalogueRequest> {
+        if let Results::Loaded {
+            artists, albums, ..
+        } = &self.results
+        {
+            let (search, query) = (self.latest, self.searched.clone());
+            if artists.is_due(now) {
+                return Some(CatalogueRequest::Artists { search, query });
+            }
+            if albums.is_due(now) {
+                return Some(CatalogueRequest::Albums { search, query });
+            }
+        }
+        if let Some(view) = self.artist_view() {
+            if view.top_tracks.is_due(now) {
+                return Some(CatalogueRequest::TopTracks(view.artist.id));
+            }
+            if view.albums.is_due(now) {
+                return Some(CatalogueRequest::ArtistAlbums(view.artist.clone()));
+            }
+        }
+        match self.views.last() {
+            Some(View::Album(view)) if view.tracks.is_due(now) => {
+                Some(CatalogueRequest::AlbumTracks(view.album.id))
+            }
             _ => None,
         }
     }
 
-    /// Records that the Artists of the shown search were asked for.
-    pub fn artist_search_sent(&mut self) -> SearchId {
-        if let Results::Loaded { artists, .. } = &mut self.results {
-            *artists = Pending::Sent;
-        }
-        self.latest
-    }
-
-    /// Records that the Artists of the shown search must wait until
-    /// `until`.
-    pub fn artist_search_postponed(&mut self, until: Instant) {
-        if let Results::Loaded { artists, .. } = &mut self.results {
-            *artists = Pending::Due(Some(until));
+    /// Records that `request` was sent.
+    pub fn request_sent(&mut self, request: &CatalogueRequest) {
+        if let Some(awaiting) = self.awaiting(request.awaited()) {
+            awaiting.sent();
         }
     }
 
-    pub fn receive_artists(
-        &mut self,
-        search: SearchId,
-        result: Result<Vec<Artist>, deezer::Error>,
-    ) {
-        if search != self.latest {
-            return;
-        }
-        if let Results::Loaded { artists, .. } = &mut self.results {
-            artists.receive(result);
+    /// Records that what `awaited` names must wait until `until` to be asked
+    /// for, if it is still awaited.
+    pub fn request_postponed(&mut self, awaited: Awaited, until: Instant) {
+        if let Some(awaiting) = self.awaiting(awaited) {
+            awaiting.postpone(until);
         }
     }
 
-    /// The query whose Albums are to be asked for now, if any.
-    pub fn due_album_search(&self, now: Instant) -> Option<&str> {
-        match &self.results {
-            Results::Loaded { albums, .. } if albums.is_due(now) => Some(&self.searched),
+    /// Shows `answer` where it is awaited, if it still is.
+    pub fn receive_answer(&mut self, answer: CatalogueAnswer) {
+        match answer {
+            CatalogueAnswer::Artists(search, result) => {
+                if let Some(artists) = self.searched_artists(search) {
+                    artists.receive(result);
+                }
+            }
+            CatalogueAnswer::Albums(search, result) => {
+                if let Some(albums) = self.searched_albums(search) {
+                    albums.receive(result);
+                }
+            }
+            CatalogueAnswer::TopTracks(artist_id, result) => {
+                if let Some(view) = self.artist_view_of(artist_id) {
+                    view.top_tracks.receive(result);
+                }
+            }
+            CatalogueAnswer::ArtistAlbums(artist_id, result) => {
+                if let Some(view) = self.artist_view_of(artist_id) {
+                    view.albums.receive(result);
+                }
+            }
+            CatalogueAnswer::AlbumTracks(album_id, result) => {
+                if let Some(view) = self.album_view_of(album_id) {
+                    view.tracks.receive(result);
+                }
+            }
+        }
+    }
+
+    /// Whatever waits on what `awaited` names, if it still does.
+    fn awaiting(&mut self, awaited: Awaited) -> Option<&mut dyn Awaiting> {
+        Some(match awaited {
+            Awaited::Artists(search) => self.searched_artists(search)?,
+            Awaited::Albums(search) => self.searched_albums(search)?,
+            Awaited::TopTracks(artist_id) => &mut self.artist_view_of(artist_id)?.top_tracks,
+            Awaited::ArtistAlbums(artist_id) => &mut self.artist_view_of(artist_id)?.albums,
+            Awaited::AlbumTracks(album_id) => &mut self.album_view_of(album_id)?.tracks,
+        })
+    }
+
+    /// The Artists of search `search`, if it is the one shown.
+    fn searched_artists(&mut self, search: SearchId) -> Option<&mut Pending<Vec<Artist>>> {
+        match &mut self.results {
+            Results::Loaded { artists, .. } if search == self.latest => Some(artists),
             _ => None,
         }
     }
 
-    /// Records that the Albums of the shown search were asked for.
-    pub fn album_search_sent(&mut self) -> SearchId {
-        if let Results::Loaded { albums, .. } = &mut self.results {
-            *albums = Pending::Sent;
-        }
-        self.latest
-    }
-
-    /// Records that the Albums of the shown search must wait until `until`.
-    pub fn album_search_postponed(&mut self, until: Instant) {
-        if let Results::Loaded { albums, .. } = &mut self.results {
-            *albums = Pending::Due(Some(until));
-        }
-    }
-
-    pub fn receive_albums(&mut self, search: SearchId, result: Result<Vec<Album>, deezer::Error>) {
-        if search != self.latest {
-            return;
-        }
-        if let Results::Loaded { albums, .. } = &mut self.results {
-            albums.receive(result);
+    /// The Albums of search `search`, if it is the one shown.
+    fn searched_albums(&mut self, search: SearchId) -> Option<&mut Pending<Vec<Album>>> {
+        match &mut self.results {
+            Results::Loaded { albums, .. } if search == self.latest => Some(albums),
+            _ => None,
         }
     }
 
@@ -443,120 +566,19 @@ impl SearchPopup {
         })
     }
 
-    fn artist_view_mut(&mut self) -> Option<&mut ArtistView> {
+    /// The opened Artist, if it is Artist `artist_id`.
+    fn artist_view_of(&mut self, artist_id: ArtistId) -> Option<&mut ArtistView> {
         self.views.iter_mut().find_map(|view| match view {
-            View::Artist(view) => Some(view),
-            View::Album(_) => None,
+            View::Artist(view) if view.artist.id == artist_id => Some(view),
+            View::Artist(_) | View::Album(_) => None,
         })
     }
 
-    /// The opened Artist whose Top Tracks are to be asked for now, if any.
-    pub fn due_top_tracks(&self, now: Instant) -> Option<ArtistId> {
-        let view = self.artist_view()?;
-        view.top_tracks.is_due(now).then_some(view.artist.id)
-    }
-
-    /// Records that the Top Tracks of the opened Artist were asked for.
-    pub fn top_tracks_sent(&mut self) {
-        if let Some(view) = self.artist_view_mut() {
-            view.top_tracks = Pending::Sent;
-        }
-    }
-
-    /// Records that the Top Tracks of the opened Artist must wait until
-    /// `until`.
-    pub fn top_tracks_postponed(&mut self, until: Instant) {
-        if let Some(view) = self.artist_view_mut() {
-            view.top_tracks = Pending::Due(Some(until));
-        }
-    }
-
-    /// Shows the Top Tracks of Artist `artist_id`, if it is still the one
-    /// open and waiting for them.
-    pub fn receive_top_tracks(
-        &mut self,
-        artist_id: ArtistId,
-        result: Result<Vec<Track>, deezer::Error>,
-    ) {
-        if let Some(view) = self.artist_view_mut()
-            && view.artist.id == artist_id
-        {
-            view.top_tracks.receive(result);
-        }
-    }
-
-    /// The opened Artist whose Albums are to be asked for now, if any.
-    pub fn due_artist_albums(&self, now: Instant) -> Option<&Artist> {
-        let view = self.artist_view()?;
-        view.albums.is_due(now).then_some(&view.artist)
-    }
-
-    /// Records that the Albums of the opened Artist were asked for.
-    pub fn artist_albums_sent(&mut self) {
-        if let Some(view) = self.artist_view_mut() {
-            view.albums = Pending::Sent;
-        }
-    }
-
-    /// Records that the Albums of the opened Artist must wait until
-    /// `until`.
-    pub fn artist_albums_postponed(&mut self, until: Instant) {
-        if let Some(view) = self.artist_view_mut() {
-            view.albums = Pending::Due(Some(until));
-        }
-    }
-
-    /// Shows the Albums of Artist `artist_id`, if it is still the one open
-    /// and waiting for them.
-    pub fn receive_artist_albums(
-        &mut self,
-        artist_id: ArtistId,
-        result: Result<Vec<Album>, deezer::Error>,
-    ) {
-        if let Some(view) = self.artist_view_mut()
-            && view.artist.id == artist_id
-        {
-            view.albums.receive(result);
-        }
-    }
-
-    /// The opened Album, on top of the views.
-    fn album_view_mut(&mut self) -> Option<&mut AlbumView> {
+    /// The opened Album on top of the views, if it is Album `album_id`.
+    fn album_view_of(&mut self, album_id: AlbumId) -> Option<&mut AlbumView> {
         match self.views.last_mut()? {
-            View::Album(view) => Some(view),
-            View::Artist(_) => None,
-        }
-    }
-
-    /// The opened Album whose Tracks are to be asked for now, if any.
-    pub fn due_album(&self, now: Instant) -> Option<AlbumId> {
-        let Some(View::Album(view)) = self.views.last() else {
-            return None;
-        };
-        view.tracks.is_due(now).then_some(view.album.id)
-    }
-
-    /// Records that the Tracks of the due Album were asked for.
-    pub fn album_sent(&mut self) {
-        if let Some(view) = self.album_view_mut() {
-            view.tracks = Pending::Sent;
-        }
-    }
-
-    /// Records that the Tracks of the due Album must wait until `until`.
-    pub fn album_postponed(&mut self, until: Instant) {
-        if let Some(view) = self.album_view_mut() {
-            view.tracks = Pending::Due(Some(until));
-        }
-    }
-
-    /// Shows the Tracks of Album `album_id`, if it is still the one open
-    /// and waiting for them.
-    pub fn receive_album(&mut self, album_id: AlbumId, result: Result<Vec<Track>, deezer::Error>) {
-        if let Some(view) = self.album_view_mut()
-            && view.album.id == album_id
-        {
-            view.tracks.receive(result);
+            View::Album(view) if view.album.id == album_id => Some(view),
+            View::Album(_) | View::Artist(_) => None,
         }
     }
 
