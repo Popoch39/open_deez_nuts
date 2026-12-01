@@ -882,17 +882,15 @@ impl App {
         if !send_at.is_some_and(|due| due <= now) {
             return;
         }
-        if let Some(retry_at) = offline_until {
-            *send_at = Some(retry_at);
-            return;
-        }
         let load = *load;
-        match self.services.deezer.load_track(session, track.id) {
+        match send_due(offline_until, now, || {
+            self.services.deezer.load_track(session, track.id)
+        }) {
             Ok(request) => {
                 *send_at = None;
                 self.spawn(async move { Completion::TrackLoaded(load, request.await) });
             }
-            Err(limited) => *send_at = Some(now + limited.retry_after),
+            Err(retry_at) => *send_at = Some(retry_at),
         }
     }
 
@@ -1075,11 +1073,9 @@ impl App {
         {
             return;
         }
-        if let Some(retry_at) = offline_until {
-            current.mix_due = Some(retry_at);
-            return;
-        }
-        match self.services.deezer.mix(session, current.track.id) {
+        match send_due(offline_until, now, || {
+            self.services.deezer.mix(session, current.track.id)
+        }) {
             Ok(request) => {
                 current.mix_due = None;
                 let queue = self.queue_id;
@@ -1092,7 +1088,7 @@ impl App {
                     }
                 });
             }
-            Err(limited) => current.mix_due = Some(now + limited.retry_after),
+            Err(retry_at) => current.mix_due = Some(retry_at),
         }
     }
 
@@ -1112,11 +1108,9 @@ impl App {
         if retry.send_at > now {
             return;
         }
-        if let Some(retry_at) = offline_until {
-            retry.send_at = retry_at;
-            return;
-        }
-        match self.services.deezer.mix(session, retry.seed.id) {
+        match send_due(offline_until, now, || {
+            self.services.deezer.mix(session, retry.seed.id)
+        }) {
             Ok(request) => {
                 let Some(MixRetry { queue, seed, .. }) = self.mix_retry.take() else {
                     return;
@@ -1129,7 +1123,7 @@ impl App {
                     }
                 });
             }
-            Err(limited) => retry.send_at = now + limited.retry_after,
+            Err(retry_at) => retry.send_at = retry_at,
         }
     }
 
@@ -1208,20 +1202,18 @@ impl App {
         if !send_at.is_some_and(|due| due <= now) {
             return;
         }
-        if let Some(retry_at) = offline_until {
-            *send_at = Some(retry_at);
-            return;
-        }
         let Account::SignedIn(session) = &self.account else {
             return;
         };
         let load = *load;
-        match self.services.deezer.load_track(session, track.id) {
+        match send_due(offline_until, now, || {
+            self.services.deezer.load_track(session, track.id)
+        }) {
             Ok(request) => {
                 *send_at = None;
                 self.spawn(async move { Completion::TrackLoaded(load, request.await) });
             }
-            Err(limited) => *send_at = Some(now + limited.retry_after),
+            Err(retry_at) => *send_at = Some(retry_at),
         }
     }
 
@@ -1483,15 +1475,14 @@ type Work = Pin<Box<dyn Future<Output = Completion> + Send>>;
 /// until `offline_until`; `Err` says when to try again: once the network is
 /// back, or once the rate limit allows.
 fn send_due<R>(
-    deezer: &Deezer,
     offline_until: Option<Instant>,
     now: Instant,
-    build: impl FnOnce(&Deezer) -> Result<R, RateLimited>,
+    build: impl FnOnce() -> Result<R, RateLimited>,
 ) -> Result<R, Instant> {
     if let Some(retry_at) = offline_until {
         return Err(retry_at);
     }
-    build(deezer).map_err(|limited| now + limited.retry_after)
+    build().map_err(|limited| now + limited.retry_after)
 }
 
 /// Sends `request` as `send_due` does, its answer to be handed back as
@@ -1502,7 +1493,7 @@ fn catalogue_request(
     now: Instant,
     request: &CatalogueRequest,
 ) -> Result<Work, Instant> {
-    send_due(deezer, offline_until, now, |deezer| {
+    send_due(offline_until, now, || {
         Ok(match request.clone() {
             CatalogueRequest::Artists { search, query } => {
                 let request = deezer.search_artists(&query)?;
