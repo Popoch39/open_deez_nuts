@@ -131,6 +131,10 @@ impl FavoriteIds {
         self.tracks.is_empty()
     }
 
+    pub fn ids(&self) -> impl Iterator<Item = TrackId> {
+        self.tracks.iter().copied()
+    }
+
     /// The ids in the batches their Tracks are to be asked for in, oldest
     /// first as the web player asks.
     pub fn batches(&self) -> impl Iterator<Item = &[TrackId]> {
@@ -688,6 +692,28 @@ impl Deezer {
     {
         self.take_request_slots(1)?;
         Ok(self.private_api.tracks(session, ids))
+    }
+
+    /// Marks Track `track_id`, started from `context`, as a Favorite.
+    pub fn add_favorite(
+        &self,
+        session: &Session,
+        track_id: TrackId,
+        context: &ListenContext,
+    ) -> Result<impl Future<Output = Result<(), LoadError>> + Send + 'static, RateLimited> {
+        self.take_request_slots(1)?;
+        Ok(self.private_api.add_favorite(session, track_id, context))
+    }
+
+    /// Unmarks Track `track_id`, started from `context`, as a Favorite.
+    pub fn remove_favorite(
+        &self,
+        session: &Session,
+        track_id: TrackId,
+        context: &ListenContext,
+    ) -> Result<impl Future<Output = Result<(), LoadError>> + Send + 'static, RateLimited> {
+        self.take_request_slots(1)?;
+        Ok(self.private_api.remove_favorite(session, track_id, context))
     }
 
     /// Takes a slot of the public API's own budget.

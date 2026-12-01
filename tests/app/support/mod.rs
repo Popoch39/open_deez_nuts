@@ -53,6 +53,12 @@ pub const PAID_ACCOUNT: &str = "private_api/account_paid.json";
 pub const FREE_ACCOUNT: &str = "private_api/account_free_derived.json";
 pub const REJECTED_ARL: &str = "private_api/account_rejected.json";
 
+/// The gateway call that reads the Listener's Favorites, made once signed in.
+pub const FAVORITE_IDS_CALL: &str = "/ajax/gw-light.php?method=song.getFavoriteIds&input=3&api_version=1.0&api_token=FAKE_API_TOKEN";
+
+/// The recorded answer to [`FAVORITE_IDS_CALL`].
+pub const FAVORITE_IDS: &str = "private_api/song_get_favorite_ids.json";
+
 /// The session cookie Deezer sets in answer to the account call.
 pub const SESSION_COOKIE: &str = "sid=FAKE_SID";
 
@@ -65,6 +71,8 @@ pub struct Launch {
     stored_arl: Option<&'static str>,
     environment_arl: Option<&'static str>,
     account: Option<&'static str>,
+    /// How Deezer answers the call for the Favorites.
+    favorite_ids: Vec<u8>,
     web_player_key: WebPlayerKey,
     /// Whether the key comes from the real web player code instead.
     web_player_served: bool,
@@ -86,6 +94,7 @@ impl Launch {
             stored_arl: None,
             environment_arl: None,
             account: None,
+            favorite_ids: read_fixture(FAVORITE_IDS),
             web_player_key: WebPlayerKey::Test,
             web_player_served: false,
             config_dir: TempDir::new(),
@@ -173,6 +182,15 @@ impl Launch {
         }
     }
 
+    /// Deezer answers the call for the Favorites with `body` instead of
+    /// the recorded Favorites.
+    pub fn favorite_ids(self, body: Vec<u8>) -> Self {
+        Self {
+            favorite_ids: body,
+            ..self
+        }
+    }
+
     pub fn start(self) -> Harness {
         let clock = Arc::new(ManualClock::new());
         clock.advance(self.later);
@@ -188,6 +206,12 @@ impl Launch {
                 &format!("{SESSION_COOKIE}; path=/; domain=.deezer.com"),
             );
         }
+        deezer.serve_body(
+            Upstream::PrivateApi,
+            "POST",
+            FAVORITE_IDS_CALL,
+            self.favorite_ids,
+        );
         let config_file = ConfigFile::in_config_home(self.config_dir.path());
         if let Some(text) = self.config {
             let path = config_file.path();

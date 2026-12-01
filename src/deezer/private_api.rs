@@ -146,7 +146,7 @@ impl PrivateApi {
             .header(COOKIE, session.cookie())
             .json(&FavoriteIdsRequest {
                 start: 0,
-                nb: 10_000,
+                nb: ALL_FAVORITES,
             });
         async move {
             let response: GatewayReply<FavoriteIdsData> =
@@ -176,6 +176,47 @@ impl PrivateApi {
                 .into_iter()
                 .map(TrackData::into_track)
                 .collect()
+        }
+    }
+
+    /// Marks Track `track_id` as a Favorite, from where it was started.
+    pub fn add_favorite(
+        &self,
+        session: &Session,
+        track_id: TrackId,
+        context: &ListenContext,
+    ) -> impl Future<Output = Result<(), LoadError>> + Send + 'static {
+        self.change_favorites("song.addFavorites", session, track_id, context)
+    }
+
+    /// Unmarks Track `track_id` as a Favorite.
+    pub fn remove_favorite(
+        &self,
+        session: &Session,
+        track_id: TrackId,
+        context: &ListenContext,
+    ) -> impl Future<Output = Result<(), LoadError>> + Send + 'static {
+        self.change_favorites("song.removeFavorites", session, track_id, context)
+    }
+
+    fn change_favorites(
+        &self,
+        method: &str,
+        session: &Session,
+        track_id: TrackId,
+        context: &ListenContext,
+    ) -> impl Future<Output = Result<(), LoadError>> + Send + 'static {
+        let request = self
+            .gateway(method, &session.api_token)
+            .header(COOKIE, session.cookie())
+            .json(&FavoritesRequest {
+                ids: [track_id.to_string()],
+                context: ListenContextRecord::new(context),
+            });
+        async move {
+            let response: GatewayReply<IgnoredAny> =
+                request.send().await?.error_for_status()?.json().await?;
+            response.into_results().map(|_| ())
         }
     }
 
@@ -439,6 +480,10 @@ struct TracksRequest {
     sng_ids: Vec<String>,
 }
 
+/// More than any Listener has: the gateway hands every id over in one
+/// call, without pages.
+const ALL_FAVORITES: u32 = 10_000;
+
 #[derive(Serialize)]
 struct FavoriteIdsRequest {
     start: u32,
@@ -477,6 +522,16 @@ impl FavoriteIdsData {
             tracks,
         })
     }
+}
+
+/// The web player sends the page the Track was marked from, as for a
+/// Listen.
+#[derive(Serialize)]
+struct FavoritesRequest {
+    #[serde(rename = "IDS")]
+    ids: [String; 1],
+    #[serde(rename = "CTXT")]
+    context: ListenContextRecord,
 }
 
 #[derive(Serialize)]

@@ -9,6 +9,7 @@ mod album;
 mod arl_expiry;
 mod artist;
 mod cover;
+mod favorites;
 mod harness;
 mod library;
 mod listens;

@@ -60,6 +60,10 @@ fn control_keys(playing: bool, next: bool) -> impl Iterator<Item = KeyHint> {
             key: "p",
             action: "Previous",
         },
+        KeyHint {
+            key: "f",
+            action: "Favorite",
+        },
     ];
     let volume = KeyHint {
         key: "+/-",
@@ -230,12 +234,21 @@ pub fn artist_keys(enter: &'static str) -> Vec<KeyHint> {
     ]
 }
 
+/// Only the hints that fit whole are drawn, the first ones first: a hint
+/// cut short would show a key without what it does.
 pub fn render(frame: &mut Frame, area: Rect, hints: &[KeyHint], accent: Color) {
-    let mut spans = vec![Span::styled(
-        format!(" {} ", icons::KEYBOARD),
-        theme::dimmed(),
-    )];
-    spans.extend(badges(hints, accent));
+    let icon = Span::styled(format!(" {} ", icons::KEYBOARD), theme::dimmed());
+    let mut width = icon.width();
+    let fitting = hints
+        .iter()
+        .take_while(|hint| {
+            let separator = if width > icon.width() { 2 } else { 0 };
+            width += separator + Span::raw(hint.key).width() + 2 + Span::raw(hint.action).width();
+            width <= usize::from(area.width)
+        })
+        .count();
+    let mut spans = vec![icon];
+    spans.extend(badges(&hints[..fitting], accent));
     frame.render_widget(Line::from(spans), area);
 }
 

@@ -13,10 +13,12 @@ use ratatui::widgets::{Block, Paragraph, Wrap};
 use ratatui_image::picker::Picker;
 
 mod account;
+mod favorites;
 mod listen_reports;
 mod queue_state;
 
 use account::{ARL_EXPIRED, Account};
+use favorites::{Favorites, Toggle};
 use listen_reports::ListenReports;
 use queue_state::{QueueId, QueueState};
 
@@ -31,9 +33,9 @@ use super::{footer, theme};
 use crate::arl_store::ArlStore;
 use crate::clock::Clock;
 use crate::deezer::{
-    self, Arl, ConfiguredKey, CoverId, Deezer, DownloadStop, KeyError, Listen, ListenContext,
-    LoadError, LoadedTrack, MediaDownload, Quality, RateLimited, ReportError, Session, SignInError,
-    Track, TrackId,
+    self, Arl, ConfiguredKey, CoverId, Deezer, DownloadStop, FavoriteIds, KeyError, Listen,
+    ListenContext, LoadError, LoadedTrack, MediaDownload, Quality, RateLimited, ReportError,
+    Session, SignInError, Track, TrackId,
 };
 use crate::media_controls::{self, Command, MediaControls, Position, ShownTrack};
 use crate::player::{PlayError, Player, Volume};
@@ -84,6 +86,8 @@ enum Completion {
         tracks: Result<Vec<Track>, LoadError>,
     },
     Library(LibraryRequest, Result<LibraryAnswer, LoadError>),
+    FavoriteIds(Result<FavoriteIds, LoadError>),
+    FavoriteToggled(Toggle, Result<(), LoadError>),
 }
 
 /// Identifies one Track load, so that a load overtaken by a later Enter is
@@ -224,6 +228,7 @@ pub struct App {
     last_load: LoadId,
     connection: Connection,
     listens: ListenReports,
+    favorites: Favorites,
     /// Where background work hands its Completion back.
     completion_sender: Sender<Completion>,
     completions: Receiver<Completion>,
@@ -296,6 +301,7 @@ impl App {
             last_load: LoadId(0),
             connection: Connection::Online,
             listens: ListenReports::new(),
+            favorites: Favorites::new(),
             completion_sender,
             completions,
             in_flight_requests: 0,
@@ -416,6 +422,7 @@ impl App {
                     self.library.close();
                     self.queue_popup.open();
                 }
+                KeyCode::Char('f') => self.toggle_favorite(),
                 KeyCode::Left | KeyCode::Char('h') => self.seek(Direction::Backward, now),
                 KeyCode::Right | KeyCode::Char('l') => self.seek(Direction::Forward, now),
                 KeyCode::Char('+') => {
@@ -451,6 +458,18 @@ impl App {
                 Command::Next => self.play_next(now),
                 Command::Previous => self.previous(now),
             }
+        }
+    }
+
+    /// Marks the current Track as a Favorite, or unmarks it, at once;
+    /// Deezer is told in the background.
+    fn toggle_favorite(&mut self) {
+        if let Some(current) = &self.current {
+            self.favorites.toggle(
+                current.track.id,
+                current.track.title.clone(),
+                current.context.clone(),
+            );
         }
     }
 
@@ -671,6 +690,8 @@ impl App {
                     tracks,
                 } => self.mix_arrived(queue, seed, tracks),
                 Completion::Library(request, answer) => self.library_answered(&request, answer),
+                Completion::FavoriteIds(ids) => self.favorite_ids_arrived(ids),
+                Completion::FavoriteToggled(toggle, told) => self.favorite_toggled(toggle, told),
             }
         }
         let now = self.services.clock.now();
@@ -684,6 +705,7 @@ impl App {
         self.start_due_mix(now);
         self.start_due_prefetch(now);
         self.start_due_listens(now);
+        self.start_due_favorites(now);
         self.follow_cover();
         self.start_due_preview_cover(now);
         self.start_due_search(now);
@@ -841,7 +863,7 @@ impl App {
                 Ok(LibraryAnswer::Tracks(self.known_unplayable(tracks)))
             }
             Ok(answer) => Ok(answer),
-            Err(error) => Err(library_failure(error)),
+            Err(error) => Err(failure(error)),
         };
         self.connection = Connection::Online;
         self.library.receive(request, answer, now);
@@ -1526,7 +1548,117 @@ impl App {
         }
         if let Some(session) = session {
             self.account.signed_in(session);
+            self.favorites.load_at(self.services.clock.now());
         }
+    }
+
+    /// Reads the Favorites once signed in, and tells Deezer of the Tracks
+    /// marked or unmarked since.
+    fn start_due_favorites(&mut self, now: Instant) {
+        let offline_until = self.offline_until(now);
+        let Some(session) = self.account.session() else {
+            return;
+        };
+        if self.favorites.is_load_due(now) {
+            match send_due(offline_until, now, || {
+                self.services.deezer.favorite_ids(session)
+            }) {
+                Ok(request) => {
+                    self.favorites.load_sent();
+                    self.spawn(async move { Completion::FavoriteIds(request.await) });
+                }
+                Err(retry_at) => self.favorites.load_at(retry_at),
+            }
+        }
+        let Some(session) = self.account.session() else {
+            return;
+        };
+        let Some(toggle) = self.favorites.next_due(now) else {
+            return;
+        };
+        let deezer = &self.services.deezer;
+        match send_due(offline_until, now, || {
+            if toggle.favorite {
+                deezer
+                    .add_favorite(session, toggle.track_id, &toggle.context)
+                    .map(|request| Box::pin(request) as FavoriteRequest)
+            } else {
+                deezer
+                    .remove_favorite(session, toggle.track_id, &toggle.context)
+                    .map(|request| Box::pin(request) as FavoriteRequest)
+            }
+        }) {
+            Ok(request) => {
+                self.favorites.sent();
+                self.spawn(async move { Completion::FavoriteToggled(toggle, request.await) });
+            }
+            Err(retry_at) => self.favorites.postpone(toggle, Some(retry_at)),
+        }
+    }
+
+    fn favorite_ids_arrived(&mut self, ids: Result<FavoriteIds, LoadError>) {
+        let now = self.services.clock.now();
+        match ids {
+            Err(LoadError::SessionExpired) => {
+                // Read again once there is a session Deezer accepts.
+                self.favorites.load_at(now);
+                self.session_expired(now);
+            }
+            Err(LoadError::Failed(deezer::Error::Unreachable(_))) => {
+                let retry_at = self.network_lost(now);
+                self.favorites.load_at(retry_at);
+            }
+            Err(error) => {
+                self.connection = Connection::Online;
+                self.notice = Some(Notice {
+                    text: format!("Your Favorites could not be read: {}", failure(error)),
+                    until: now + NOTICE_DURATION,
+                });
+            }
+            Ok(ids) => {
+                self.connection = Connection::Online;
+                self.favorites.loaded(ids.ids().collect());
+            }
+        }
+    }
+
+    fn favorite_toggled(&mut self, toggle: Toggle, told: Result<(), LoadError>) {
+        let now = self.services.clock.now();
+        let error = match told {
+            Ok(()) => {
+                self.connection = Connection::Online;
+                self.favorites.told();
+                return;
+            }
+            Err(LoadError::SessionExpired) => {
+                // Sent again once there is a session Deezer accepts.
+                self.favorites.postpone(toggle, None);
+                self.session_expired(now);
+                return;
+            }
+            Err(LoadError::Failed(deezer::Error::Unreachable(error))) => {
+                self.network_lost(now);
+                LoadError::Failed(deezer::Error::Unreachable(error))
+            }
+            Err(error) => {
+                self.connection = Connection::Online;
+                error
+            }
+        };
+        self.favorites.failed(&toggle);
+        let action = if toggle.favorite {
+            "added to"
+        } else {
+            "removed from"
+        };
+        self.notice = Some(Notice {
+            text: format!(
+                "“{}” could not be {action} your Favorites: {}",
+                toggle.title,
+                failure(error)
+            ),
+            until: now + NOTICE_DURATION,
+        });
     }
 
     /// `tracks`, with those that failed to play this session marked so.
@@ -1599,6 +1731,7 @@ impl App {
                 heard_audio,
                 visualizer: &self.visualizer,
                 cover: self.cover.as_ref(),
+                favorite: self.favorites.contains(current.track.id),
             })
         });
         let next = self.queue.next();
@@ -1645,6 +1778,9 @@ impl App {
 
 /// Work that ends in a Completion, whatever request it waits on.
 type Work = Pin<Box<dyn Future<Output = Completion> + Send>>;
+
+/// Telling Deezer of a Track marked or unmarked as a Favorite.
+type FavoriteRequest = Pin<Box<dyn Future<Output = Result<(), LoadError>> + Send>>;
 
 /// Builds a request with `build` unless Deezer is out of reach, waiting
 /// until `offline_until`; `Err` says when to try again: once the network is
@@ -1765,8 +1901,9 @@ fn load_failure(error: LoadError, config_path: &Path) -> String {
     }
 }
 
-/// What to tell the Listener when the Library could not be loaded.
-fn library_failure(error: LoadError) -> String {
+/// Why a request about something else than a Track's media failed, for the
+/// Listener.
+fn failure(error: LoadError) -> String {
     match error {
         LoadError::Failed(error) => error.to_string(),
         LoadError::Unavailable(reason) => reason,

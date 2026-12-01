@@ -10,11 +10,13 @@ use crate::mix::{
     starts_with_samples_of,
 };
 use crate::playing::LIST_DATA_CALL;
-use crate::support::{ACCOUNT_CALL, Harness, REJECTED_ARL, SESSION_COOKIE, Upstream, read_fixture};
+use crate::support::{
+    ACCOUNT_CALL, FAVORITE_IDS, FAVORITE_IDS_CALL, Harness, REJECTED_ARL, SESSION_COOKIE, Upstream,
+    read_fixture,
+};
 
-pub(crate) const FAVORITE_IDS_CALL: &str = "/ajax/gw-light.php?method=song.getFavoriteIds&input=3&api_version=1.0&api_token=FAKE_API_TOKEN";
 /// 45 Favorites: two batches of Tracks to load.
-pub(crate) const RECORDED_FAVORITE_IDS: &str = "private_api/song_get_favorite_ids.json";
+const RECORDED_FAVORITE_IDS: &str = FAVORITE_IDS;
 
 const LIBRARY_TITLE: &str = "\u{f02d} Library";
 const LIBRARY_KEY: KeyCode = KeyCode::Char('b');
@@ -374,8 +376,13 @@ fn no_favorites_are_explained_rather_than_shown_as_an_empty_list() {
 #[test]
 fn a_library_that_cannot_be_loaded_says_so() {
     let mut harness = Harness::launch();
+    harness.deezer().serve_body(
+        Upstream::PrivateApi,
+        "POST",
+        FAVORITE_IDS_CALL,
+        b"not what Deezer sends".to_vec(),
+    );
 
-    // Nothing is served: Deezer answers with an HTTP error.
     open_library(&mut harness);
 
     let screen = harness.screen();
@@ -445,4 +452,17 @@ fn the_footer_lists_the_keys_of_the_library() {
         "{in_the_favorites}"
     );
     assert!(in_the_favorites.contains("Esc Back"), "{in_the_favorites}");
+}
+
+#[test]
+fn the_library_key_stays_in_the_footer_while_a_track_plays_with_another_up_next() {
+    let mut harness = Harness::launch();
+    serve_favorites(&harness);
+    serve_media_of(&harness, LA_CHEVRE);
+    open_favorites(&mut harness);
+
+    harness.press(KeyCode::Enter);
+
+    let footer = footer(&harness);
+    assert!(footer.contains("b Library"), "{footer}");
 }
